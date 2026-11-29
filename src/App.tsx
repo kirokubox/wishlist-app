@@ -942,6 +942,7 @@ function App() {
           <summary>このアプリについて<Icon name="chevron-down" /></summary>
           <div className="details-body info">
             <ul>
+              <li>アクセス数を数えるため、Cloudflare Web Analytics を使っています。Cookieは使わず、入力したデータは送りません。</li>
               <li>データと写真はこのブラウザの中に保存されます。PCとスマホで自動同期はされません。</li>
               <li>ブラウザのサイトデータを削除すると、データも写真も消えます。「写真つきバックアップを保存」で定期的に控えを取ってください。</li>
               <li>機種変更で写真も移したいときは、写真つきバックアップから戻してください。</li>
