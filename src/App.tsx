@@ -21,6 +21,24 @@ import type { ActiveView, Category, PhotoSlot, RefillItem, Satisfaction, Wishlis
 
 const emptyThemeDraft = { title: "", category: "その他" as Category, releaseDate: "", reason: "", memo: "" };
 const emptyCandidateDraft = { shop: "", price: "", memo: "" };
+
+// 候補の入力途中を、タブの中だけに一時保存する（v0.6.2）。
+// Androidではカメラを起動している間にタブが読み込み直されることがあり、入力途中の店名・金額・メモが消えていた。
+// sessionStorage はタブを閉じれば消えるので、端末に残り続けない。写真はファイルの読み込みが途中で切れるため戻さない。
+const CANDIDATE_DRAFT_KEY = "yuki-wishlist-candidate-draft";
+type SavedCandidateDraft = { themeId: string; candidateId: string; shop: string; price: string; memo: string };
+const loadCandidateDraft = (): SavedCandidateDraft | null => {
+  try {
+    const raw = sessionStorage.getItem(CANDIDATE_DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<SavedCandidateDraft>;
+    if (typeof d.themeId !== "string" || !d.themeId) return null;
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    return { themeId: d.themeId, candidateId: str(d.candidateId), shop: str(d.shop), price: str(d.price), memo: str(d.memo) };
+  } catch {
+    return null;
+  }
+};
 const emptyPriceRecordDraft = () => ({ date: today(), price: "" });
 type SlotDraft = { blob: Blob | null; previewUrl: string | null; removed: boolean };
 const emptySlotDrafts = (): Record<PhotoSlot, SlotDraft> => ({
@@ -76,9 +94,12 @@ function App() {
   useEffect(() => { if (activeView !== "bought") setBoughtYearOpen(false); }, [activeView]);
   const [editingThemeId, setEditingThemeId] = useState("");
   const [themeDraft, setThemeDraft] = useState(emptyThemeDraft);
-  const [candidateFormThemeId, setCandidateFormThemeId] = useState("");
-  const [editingCandidateId, setEditingCandidateId] = useState("");
-  const [candidateDraft, setCandidateDraft] = useState(emptyCandidateDraft);
+  const [restoredCandidateDraft] = useState(loadCandidateDraft);
+  const [candidateFormThemeId, setCandidateFormThemeId] = useState(restoredCandidateDraft?.themeId ?? "");
+  const [editingCandidateId, setEditingCandidateId] = useState(restoredCandidateDraft?.candidateId ?? "");
+  const [candidateDraft, setCandidateDraft] = useState(() => restoredCandidateDraft
+    ? { shop: restoredCandidateDraft.shop, price: restoredCandidateDraft.price, memo: restoredCandidateDraft.memo }
+    : emptyCandidateDraft);
   const [priceRecordOpen, setPriceRecordOpen] = useState(false);
   const [priceRecordDraft, setPriceRecordDraft] = useState(emptyPriceRecordDraft);
   const [slotDrafts, setSlotDrafts] = useState<Record<PhotoSlot, SlotDraft>>(emptySlotDrafts());
@@ -120,6 +141,25 @@ function App() {
       setStorageError((current) => current || "画面の状態を端末へ保存できませんでした。端末の空き容量を確認してください。");
     }
   }, [dismissedHints]);
+  useEffect(() => {
+    // 候補の入力中だけ一時保存し、閉じたら消す
+    try {
+      const themeExists = candidateFormThemeId !== "" && themes.some((t) => t.id === candidateFormThemeId);
+      if (themeExists) {
+        const saved: SavedCandidateDraft = { themeId: candidateFormThemeId, candidateId: editingCandidateId, ...candidateDraft };
+        sessionStorage.setItem(CANDIDATE_DRAFT_KEY, JSON.stringify(saved));
+      } else {
+        sessionStorage.removeItem(CANDIDATE_DRAFT_KEY);
+      }
+    } catch {
+      // 一時保存できなくても入力はそのまま続けられる
+    }
+  }, [candidateFormThemeId, editingCandidateId, candidateDraft, themes]);
+  useEffect(() => {
+    if (!restoredCandidateDraft || !themes.some((t) => t.id === restoredCandidateDraft.themeId)) return;
+    setToast({ text: "入力途中の候補を戻しました。写真は選び直してください" });
+    // 起動時の1回だけ
+  }, []);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), TOAST_MS);
@@ -783,7 +823,7 @@ function App() {
     <div className="refill-row" key={item.id}>
       <div className="row-main">
         <b className="row-title">{item.name}</b>
-        <p className="row-sub">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "まだ買っていない"} · {item.intervalMonths}ヶ月ごと{refillIntervalLabel(item) && ` · ${refillIntervalLabel(item)}`}</p>
+        <p className="row-sub"><span className="nowrap">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "まだ買っていない"}</span> · <span className="nowrap">{item.intervalMonths}ヶ月ごと</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}</p>
       </div>
       <button className="btn small primary" type="button" onClick={() => buyRefill(item)}><Icon name="circle-check" size={18} />買った</button>
       <IconButton icon="pencil" label={`「${item.name}」を編集`} onClick={() => startEditRefill(item)} />
@@ -816,7 +856,7 @@ function App() {
               <div className="refill-row waiting" key={item.id}>
                 <div className="row-main">
                   <b className="row-title">{item.name}</b>
-                  <p className="row-sub">前回 {dateShort(lastPurchase(item))} · 次に出る日 {dateShort(nextShowDate(item))}{refillIntervalLabel(item) && ` · ${refillIntervalLabel(item)}`}</p>
+                  <p className="row-sub"><span className="nowrap">前回 {dateShort(lastPurchase(item))}</span> · <span className="nowrap">次に出る日 {dateShort(nextShowDate(item))}</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}</p>
                 </div>
                 <OverflowMenu
                   label={`「${item.name}」の操作`}
@@ -876,10 +916,14 @@ function App() {
       {current && year !== undefined && <button type="button" className="card bought-year-entry" onClick={() => setBoughtYearOpen(true)}><span>{year}年に買ったもの</span><span>{current.count}件・{fmtPrice(current.totalPrice)}</span><Icon name="chevron-right" size={18} /></button>}
       <div className="filters">
         <label className="search-box"><Icon name="search" size={18} /><input value={boughtFilters.keyword} onChange={(e) => setBoughtFilters({ ...boughtFilters, keyword: e.target.value })} placeholder="検索" aria-label="買ったものを検索" /></label>
-        <select value={boughtFilters.satisfaction} aria-label="満足度で絞り込む" onChange={(e) => setBoughtFilters({ ...boughtFilters, satisfaction: e.target.value })}>
-          <option>すべて</option>
-          {sats.map((v) => <option key={v} value={v}>{v}：{satLabels[v]}</option>)}
-        </select>
+      </div>
+      {/* 満足度の絞り込みは、標準の選択欄をやめて押して選ぶチップに（v0.6.2） */}
+      <div className="filter-chips" role="group" aria-label="満足度で絞り込む">
+        {["すべて", ...sats.map(String)].map((v) => (
+          <button key={v} type="button" className={boughtFilters.satisfaction === v ? "on" : ""} aria-pressed={boughtFilters.satisfaction === v} onClick={() => setBoughtFilters({ ...boughtFilters, satisfaction: v })}>
+            {v === "すべて" ? "すべて" : satLabels[Number(v) as Satisfaction]}
+          </button>
+        ))}
       </div>
       {boughtThemes.length > 0
         ? <div className="card list-rows">{boughtThemes.map(renderBoughtRow)}</div>

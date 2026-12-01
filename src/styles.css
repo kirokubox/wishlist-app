@@ -550,7 +550,7 @@ main {
 
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 9.5em);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--kb-space-2);
 }
 
@@ -1367,3 +1367,10 @@ h3 {
 
 /* 上のバーの右端の歯車（v0.6.0。設定を下のタブから移した） */
 .app-bar-end { margin-left: auto; }
+
+/* 押して選ぶ絞り込み（v0.6.2）。はみ出す分は横にスクロール */
+.filter-chips { display: flex; gap: var(--kb-space-2); overflow-x: auto; scrollbar-width: none; }
+.filter-chips::-webkit-scrollbar { display: none; }
+.filter-chips button { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: var(--kb-radius-pill); background: var(--kb-surface); box-shadow: 0 0 0 1px var(--kb-line-strong); color: var(--kb-text-2); font-size: 0.9rem; white-space: nowrap; }
+.filter-chips button.on { background: var(--kb-accent); color: #fff; box-shadow: none; font-weight: 700; }
+.nowrap { white-space: nowrap; }
