@@ -3,7 +3,7 @@ import type { CandidatePhotos, Category, ItemColor, OwnedStatus, PhotoSlot, Refi
 // ---------- 定数・小道具 ----------
 
 export const DATA_KEY = "yuki-wishlist-data";
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.0.1";
 export const VIEW_KEY = "yuki-wishlist-active-view";
 // 初回だけ見せる説明を閉じたかどうか（画面の表示状態だけ。記録データとは別）
 export const HINTS_DISMISSED_KEY = "yuki-wishlist-hints-dismissed";
@@ -121,3 +121,31 @@ export const isRefillVisible = (item: RefillItem) => {
   if (item.resurfacedAt && item.resurfacedAt.slice(0, 10) >= last) return true;
   return today() >= nextShowDate(item);
 };
+
+// ---------- 数字の欄の読み取り（v1.0.1。コンテンツ棚 v1.5.0 の円の欄と同じ振る舞い） ----------
+
+const toHalfWidth = (s: string) => s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+
+/** 円の欄：全角数字も読み、数字以外は捨てる。空は ""。9,999万円台で頭打ち。先頭の0は消す */
+export function parseYenInput(raw: string): string {
+  const digits = toHalfWidth(raw).replace(/[^0-9]/g, "");
+  return digits === "" ? "" : String(Math.min(Number(digits), 99_999_999));
+}
+
+/** 円の欄の表示：3桁区切り（保存される値は数字だけの文字列のまま） */
+export function formatYenInput(draft: string): string {
+  return draft === "" ? "" : Number(draft).toLocaleString("ja-JP");
+}
+
+/** 月数の欄：全角数字も読み、数字だけ（2桁まで） */
+export function parseIntInput(raw: string): string {
+  return toHalfWidth(raw).replace(/[^0-9]/g, "").slice(0, 2);
+}
+
+/** 大きさ（cm）の欄：全角数字・全角のピリオドも読み、数字と小数点1つだけ残す */
+export function parseDecimalInput(raw: string): string {
+  const t = toHalfWidth(raw).replace(/[．。]/g, ".").replace(/[^0-9.]/g, "");
+  const i = t.indexOf(".");
+  const joined = i < 0 ? t : t.slice(0, i + 1) + t.slice(i + 1).replace(/\./g, "");
+  return joined.slice(0, 8);
+}

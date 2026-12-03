@@ -1489,3 +1489,8 @@ h3 {
 /* お知らせが出ている間は「＋」を上へ逃がす（重なって押せなくならないように） */
 .fab { transition: transform var(--kb-dur) var(--kb-ease); }
 .app-shell:has(.toast) .fab { transform: translateY(-64px); }
+
+/* 円の金額の欄（v1.0.1。コンテンツ棚 v1.5.0 と同じ作り） */
+.yen-input { display: flex; align-items: center; gap: var(--kb-space-2); }
+.yen-input input { flex: 1; min-width: 0; text-align: right; }
+.yen-unit { color: var(--kb-text-2); font-size: var(--kb-fs-s); font-weight: 400; }

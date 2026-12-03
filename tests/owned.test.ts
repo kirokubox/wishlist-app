@@ -1,4 +1,4 @@
-import { DATA_KEY, DATA_VERSION, PRE_V5_BACKUP_PREFIX, today } from "../src/helpers.js";
+import { DATA_KEY, DATA_VERSION, PRE_V5_BACKUP_PREFIX, formatYenInput, parseDecimalInput, parseIntInput, parseYenInput, today } from "../src/helpers.js";
 import { applyImportPreview, buildDataPreview, buildImportPreview, photoIdsToAdd } from "../src/importPreview.js";
 import { detachRefill, groupByKind, hasLeftover, leftoverFrom, ownedKindCounts, releasedByReason, sameKindOwned, satisfactionTrend, shouldAskLeftover, sizeText, unreferencedPhotoIds } from "../src/ownedLogic.js";
 import { loadData, normalizeOwnedItem, parseStoredData, splitRefillName } from "../src/storage.js";
@@ -154,3 +154,17 @@ equal(shouldAskLeftover("", "テスト商品B"), false, "前の商品名が空�
 }
 
 console.log("owned tests: ok");
+
+// ---------- v1.0.1 数字の欄の読み取り ----------
+equal(parseYenInput("１２，３４５円"), "12345", "円：全角数字も読み、数字以外は捨てる");
+equal(parseYenInput("0012"), "12", "円：先頭の0は消す");
+equal(parseYenInput("abc"), "", "円：数字が無ければ空");
+equal(parseYenInput("９９９９９９９９９９"), "99999999", "円：上限で止める");
+equal(formatYenInput("1234567"), "1,234,567", "円：3桁区切りで表示");
+equal(formatYenInput(""), "", "円：空は空のまま");
+equal(Number(parseYenInput("８，０００")), 8000, "円：保存される値は数値");
+equal(parseIntInput("１２ヶ月"), "12", "月数：全角も読む");
+equal(parseIntInput("123"), "12", "月数：2桁まで");
+equal(parseDecimalInput("１２．５cm"), "12.5", "大きさ：全角の小数点も読む");
+equal(parseDecimalInput("1.2.3"), "1.23", "大きさ：小数点は1つだけ");
+equal(parseDecimalInput("12."), "12.", "大きさ：入力途中の小数点は残す");

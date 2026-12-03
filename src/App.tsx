@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today } from "./helpers";
+import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, parseIntInput, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today } from "./helpers";
 import { downloadBlob, downloadText } from "./fileUtils";
 import { applyImportPreview, buildImportPreview } from "./importPreview";
 import type { ImportPreview } from "./importPreview";
@@ -17,7 +17,7 @@ import { PhotoThumb } from "./PhotoThumb";
 import { latestPriceChange, sortPriceHistory } from "./priceHistory";
 import { loadData, ownedFromTheme, splitRefillName } from "./storage";
 import { SummaryView } from "./SummaryView";
-import { IconButton, OverflowMenu } from "./ui";
+import { IconButton, OverflowMenu, YenInput } from "./ui";
 import { refillIntervalLabel } from "./yearlySummary";
 import type { ActiveView, Category, OwnedItem, PhotoSlot, RefillItem, Satisfaction, WishlistCandidate, WishlistData, WishlistTheme } from "./types";
 
@@ -823,7 +823,7 @@ function App() {
         </div>
         <label>店名・サイト名（必須）<input value={candidateDraft.shop} onChange={(e) => setCandidateDraft({ ...candidateDraft, shop: e.target.value })} required placeholder="例：ユニクロ 〇〇店" /></label>
         <div className="grid-2">
-          <label>金額（任意）<input type="number" inputMode="numeric" value={candidateDraft.price} onChange={(e) => setCandidateDraft({ ...candidateDraft, price: e.target.value })} /></label>
+          <label>金額（任意）<YenInput value={candidateDraft.price} onChange={(v) => setCandidateDraft({ ...candidateDraft, price: v })} /></label>
           <label>メモ（任意）<input value={candidateDraft.memo} onChange={(e) => setCandidateDraft({ ...candidateDraft, memo: e.target.value })} /></label>
         </div>
         {editing && (
@@ -835,7 +835,7 @@ function App() {
             {priceRecordOpen && (
               <div className="price-record-form">
                 <label>日付<input type="date" value={priceRecordDraft.date} onChange={(e) => setPriceRecordDraft({ ...priceRecordDraft, date: e.target.value })} /></label>
-                <label>金額<input type="number" inputMode="numeric" min={0} value={priceRecordDraft.price} onChange={(e) => setPriceRecordDraft({ ...priceRecordDraft, price: e.target.value })} /></label>
+                <label>金額<YenInput value={priceRecordDraft.price} onChange={(v) => setPriceRecordDraft({ ...priceRecordDraft, price: v })} /></label>
                 <button type="button" className="btn primary small" disabled={!priceRecordDraft.date || priceRecordDraft.price.trim() === ""} onClick={() => addPriceRecord(theme, editing)}>追加</button>
                 <button type="button" className="text-btn" onClick={() => { setPriceRecordOpen(false); setPriceRecordDraft(emptyPriceRecordDraft()); }}>やめる</button>
               </div>
@@ -871,7 +871,7 @@ function App() {
       )}
       <div className="grid-2">
         <label>購入日<input type="date" value={purchaseDraft.date} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, date: e.target.value })} /></label>
-        <label>価格（任意）<input type="number" inputMode="numeric" value={purchaseDraft.price} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, price: e.target.value })} /></label>
+        <label>価格（任意）<YenInput value={purchaseDraft.price} onChange={(v) => setPurchaseDraft({ ...purchaseDraft, price: v })} /></label>
       </div>
       <label>満足度（任意・あとからでも）<select value={purchaseDraft.satisfaction} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, satisfaction: e.target.value })}>
         <option value="">未記入</option>
@@ -896,7 +896,7 @@ function App() {
     <form className="modal-form" onSubmit={submitRefillEdit}>
       <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
       <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
-      <label>再表示までの月数<input type="number" inputMode="numeric" min={1} max={24} value={refillDraft.intervalMonths} onChange={(e) => setRefillDraft({ ...refillDraft, intervalMonths: e.target.value })} /></label>
+      <label>再表示までの月数<input type="text" inputMode="numeric" value={refillDraft.intervalMonths} onChange={(e) => setRefillDraft({ ...refillDraft, intervalMonths: parseIntInput(e.target.value) })} /></label>
       <div className="action-row form-actions">
         <button className="btn primary" type="submit">保存する</button>
         <button className="btn" type="button" onClick={() => setEditingRefillId("")}>キャンセル</button>
@@ -985,7 +985,7 @@ function App() {
         <input value={quickTheme} onChange={(e) => setQuickTheme(e.target.value)} placeholder="欲しいものを名前だけで追加" aria-label="テーマ名" />
         <button className="send-btn" type="submit" disabled={!quickTheme.trim()} aria-label="ほしいものを追加"><Icon name="plus" /></button>
       </form>
-      <label className="search-box"><Icon name="search" size={18} /><input value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} placeholder="検索" aria-label="ほしいものを検索" /></label>
+      <label className="search-box"><Icon name="search" size={18} /><input type="search" enterKeyHint="search" value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} placeholder="検索" aria-label="ほしいものを検索" /></label>
       {themeKinds.length > 0 && <ChipRow label="種類で絞り込む" items={themeKinds} value={kindFilter} onChange={setSearchKind} />}
       {activeSearchThemes.length === 0 && <p className="empty">{kindFilter || searchKeyword.trim() ? "当てはまるほしいものはありません。" : "ほしいものはまだありません。"}</p>}
       {([

@@ -1,6 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { COLORS, KINDS, KIND_EXAMPLES, RELEASE_REASONS, categories, dateLabel, dateShort, fmtPrice, satLabels, sats, showsModel, showsSize, today } from "./helpers";
+import { COLORS, KINDS, KIND_EXAMPLES, RELEASE_REASONS, categories, dateLabel, dateShort, fmtPrice, parseDecimalInput, satLabels, sats, showsModel, showsSize, today } from "./helpers";
 import { Icon } from "./Icon";
+import { YenInput } from "./ui";
 import { groupByKind, matchesOwned, sizeText, usedTags } from "./ownedLogic";
 import { compressImage, photoErrorMessage } from "./photoStore";
 import { PhotoThumb } from "./PhotoThumb";
@@ -113,7 +114,7 @@ export function OwnedView({ items, filter, setFilter, onOpen, onAdd }: {
 
   return (
     <div className="screen-body">
-      <label className="search-box"><Icon name="search" size={18} /><input value={filter.keyword} onChange={(e) => set({ keyword: e.target.value })} placeholder="名前・種類・色・タグで検索" aria-label="持ち物を検索" /></label>
+      <label className="search-box"><Icon name="search" size={18} /><input type="search" enterKeyHint="search" value={filter.keyword} onChange={(e) => set({ keyword: e.target.value })} placeholder="名前・種類・色・タグで検索" aria-label="持ち物を検索" /></label>
       <div className="owned-filter-head">
         {statuses.length > 1
           ? (
@@ -370,7 +371,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
         <div className="modal-form">
           <div className="grid-2">
             <label>買った日<input type="date" value={d.purchasedDate} onChange={(e) => set({ purchasedDate: e.target.value })} /></label>
-            <label>価格<input type="number" inputMode="numeric" min={0} value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+            <label>価格<YenInput value={price} onChange={setPrice} /></label>
           </div>
           <label>店<input value={d.shop} onChange={(e) => set({ shop: e.target.value })} /></label>
           <label>満足度<select value={d.satisfaction ?? ""} onChange={(e) => set({ satisfaction: e.target.value ? (Number(e.target.value) as Satisfaction) : null })}>
@@ -390,9 +391,9 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
         <div>
           <span className="field-title">大きさ（cm・どれも任意）</span>
           <div className="grid-3">
-            <label>幅<input type="number" inputMode="decimal" min={0} value={size.width} onChange={(e) => setSize({ ...size, width: e.target.value })} /></label>
-            <label>奥行<input type="number" inputMode="decimal" min={0} value={size.depth} onChange={(e) => setSize({ ...size, depth: e.target.value })} /></label>
-            <label>高さ<input type="number" inputMode="decimal" min={0} value={size.height} onChange={(e) => setSize({ ...size, height: e.target.value })} /></label>
+            <label>幅<input type="text" inputMode="decimal" value={size.width} onChange={(e) => setSize({ ...size, width: parseDecimalInput(e.target.value) })} /></label>
+            <label>奥行<input type="text" inputMode="decimal" value={size.depth} onChange={(e) => setSize({ ...size, depth: parseDecimalInput(e.target.value) })} /></label>
+            <label>高さ<input type="text" inputMode="decimal" value={size.height} onChange={(e) => setSize({ ...size, height: parseDecimalInput(e.target.value) })} /></label>
           </div>
         </div>
       )}

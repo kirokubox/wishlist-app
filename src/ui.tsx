@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
+import { formatYenInput, parseYenInput } from "./helpers";
 
 // ---------- 共通の小さな部品（アイコンだけのボタン・「…」メニュー） ----------
 
@@ -48,5 +49,15 @@ export function OverflowMenu({ label, items }: { label: string; items: MenuItem[
         </>
       )}
     </div>
+  );
+}
+
+// 円の金額の欄（v1.0.1）。数字キーボード・3桁区切り・右に「円」。値は数字だけの文字列で持つ
+export function YenInput({ value, onChange, ariaLabel }: { value: string; onChange: (v: string) => void; ariaLabel?: string }) {
+  return (
+    <span className="yen-input">
+      <input type="text" inputMode="numeric" value={formatYenInput(value)} onChange={(e) => onChange(parseYenInput(e.target.value))} aria-label={ariaLabel} />
+      <span className="yen-unit">円</span>
+    </span>
   );
 }
