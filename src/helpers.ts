@@ -1,15 +1,61 @@
-import type { CandidatePhotos, Category, PhotoSlot, RefillItem, Satisfaction, ThemeStatus } from "./types";
+import type { CandidatePhotos, Category, ItemColor, OwnedStatus, PhotoSlot, RefillItem, ReleaseReason, Satisfaction, ThemeStatus } from "./types.js";
 
 // ---------- 定数・小道具 ----------
 
 export const DATA_KEY = "yuki-wishlist-data";
-export const APP_VERSION = "0.6.2";
+export const APP_VERSION = "1.0.0";
 export const VIEW_KEY = "yuki-wishlist-active-view";
 // 初回だけ見せる説明を閉じたかどうか（画面の表示状態だけ。記録データとは別）
 export const HINTS_DISMISSED_KEY = "yuki-wishlist-hints-dismissed";
 export const PRE_V4_BACKUP_PREFIX = "yuki-wishlist-data-backup-pre-v4-";
+export const PRE_V5_BACKUP_PREFIX = "yuki-wishlist-data-backup-pre-v5-";
+export const DATA_VERSION = 5;
+export const APP_NAME = "かいもの帳";
 export const CORRUPT_DATA_BACKUP_PREFIX = "yuki-wishlist-data-backup-unreadable-";
 export const categories: Category[] = ["服", "家電", "ガジェット", "日用品", "家具・インテリア", "趣味", "美容・身だしなみ", "その他"];
+// 種類（v1.0.0）。どのカテゴリでも任意。一覧に無い種類も入れられる（読み込んだデータの一覧外の種類も消さない）
+export const KINDS: Record<Category, string[]> = {
+  "服": ["トップス", "パンツ", "アウター", "セットアップ", "下着・靴下", "ルームウェア", "靴", "バッグ", "小物"],
+  "家具・インテリア": ["収納", "机・椅子", "ソファ", "寝具", "照明", "ラグ・カーテン", "飾り・雑貨"],
+  "家電": ["キッチン家電", "生活家電", "季節家電", "映像・音響"],
+  "ガジェット": ["スマホ・タブレット", "PC・周辺機器", "イヤホン・オーディオ", "充電・ケーブル", "ゲーム機"],
+  "美容・身だしなみ": ["美容家電", "香水", "スタイリング剤"],
+  "日用品": ["スキンケア", "ヘアケア", "オーラルケア", "洗濯", "掃除", "サプリ・薬", "その他消耗品"],
+  "趣味": ["推しグッズ", "カメラ", "スポーツ・アウトドア"],
+  "その他": ["文房具", "工具", "防災用品"],
+};
+export const KIND_EXAMPLES: Record<string, string> = {
+  "小物": "帽子・ベルト・マフラー・アクセ",
+  "美容家電": "シェーバー・ドライヤーなど",
+  "推しグッズ": "LIVEグッズ・アクスタなど",
+};
+/** 種類の並び（1-2の一覧の順。一覧に無い種類は後ろに名前順、種類なしは最後） */
+export const kindOrder = (category: Category | null, kind: string) => {
+  if (!kind) return 10_000;
+  const lists = category ? [KINDS[category]] : Object.values(KINDS);
+  let offset = 0;
+  for (const list of lists) {
+    const i = list.indexOf(kind);
+    if (i >= 0) return offset + i;
+    offset += list.length;
+  }
+  return 5_000;
+};
+export const COLORS: { name: ItemColor; hex: string | null }[] = [
+  { name: "黒", hex: "#222222" }, { name: "白", hex: "#ffffff" }, { name: "グレー", hex: "#9aa0a6" }, { name: "ベージュ", hex: "#d9c6a5" },
+  { name: "茶", hex: "#7b5236" }, { name: "紺", hex: "#1f2f57" }, { name: "青", hex: "#3b78c4" }, { name: "緑", hex: "#4a8a55" },
+  { name: "黄", hex: "#e8c63c" }, { name: "赤", hex: "#c8423a" }, { name: "ピンク", hex: "#e8a0b4" }, { name: "紫", hex: "#7d5aa6" },
+  { name: "その他", hex: null },
+];
+export const colorNames = COLORS.map((c) => c.name);
+export const OWNED_STATUSES: OwnedStatus[] = ["持ってる", "余り", "手放した"];
+export const RELEASE_REASONS: ReleaseReason[] = ["売った", "捨てた", "譲った", "実家に置いた"];
+/** 型番・保証期限を出すカテゴリ */
+export const showsModel = (category: Category) => category === "家電" || category === "ガジェット" || category === "美容・身だしなみ";
+/** 大きさ（幅・奥行・高さ）を出すカテゴリ */
+export const showsSize = (category: Category) => category === "家具・インテリア" || category === "家電";
+/** 補充の表示名：「用途：商品名」（商品名が空なら用途だけ） */
+export const refillName = (item: Pick<RefillItem, "purpose" | "productName">) => (item.productName ? `${item.purpose}：${item.productName}` : item.purpose);
 export const sats: Satisfaction[] = [5, 4, 3, 2, 1];
 export const satLabels: Record<Satisfaction, string> = { 5: "かなり満足", 4: "よかった", 3: "普通", 2: "微妙", 1: "後悔" };
 export const DEFAULT_INTERVAL_MONTHS = 3;

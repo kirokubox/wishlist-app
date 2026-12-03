@@ -8,5 +8,5 @@
     "outDir": ".test-build",
     "rootDir": "."
   },
-  "include": ["src/priceHistory.ts", "src/yearlySummary.ts", "src/types.ts", "tests/*.test.ts"]
+  "include": ["src/priceHistory.ts", "src/yearlySummary.ts", "src/types.ts", "src/helpers.ts", "src/storage.ts", "src/importPreview.ts", "src/ownedLogic.ts", "tests/*.test.ts"]
 }

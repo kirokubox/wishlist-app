@@ -1,4 +1,4 @@
-import type { Category, RefillItem, Satisfaction, WishlistTheme } from "./types.js";
+import type { Category, OwnedItem, RefillItem, Satisfaction, WishlistTheme } from "./types.js";
 
 const dayNumber = (date: string): number | null => {
   const [year, month, day] = date.slice(0, 10).split("-").map(Number);
@@ -12,27 +12,32 @@ const localCreatedDay = (stamp: string): string => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 
-export function purchaseYears(themes: readonly WishlistTheme[]): number[] {
-  return [...new Set(themes.filter((item) => item.status === "買った" && /^\d{4}-\d{2}-\d{2}$/.test(item.purchasedDate)).map((item) => Number(item.purchasedDate.slice(0, 4))))].sort((a, b) => a - b);
+// v1.0.0：買った記録は持ち物（OwnedItem）の買った日・価格で数える。v4から移した分も持ち物にあるので二重にならない
+export function purchaseYears(items: readonly OwnedItem[]): number[] {
+  return [...new Set(items.filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.purchasedDate)).map((item) => Number(item.purchasedDate.slice(0, 4))))].sort((a, b) => a - b);
 }
 
-export function yearlySummary(themes: readonly WishlistTheme[], year: number) {
-  const items = themes.filter((item) => item.status === "買った" && item.purchasedDate.startsWith(`${year}-`));
-  const priced = items.filter((item) => item.purchasedPrice !== null);
+export function yearlySummary(items: readonly OwnedItem[], themes: readonly WishlistTheme[], year: number) {
+  const bought = items.filter((item) => item.purchasedDate.startsWith(`${year}-`));
+  const priced = bought.filter((item) => item.price !== null);
   const categoryTotals = new Map<Category, number>();
   const satisfactionCounts = new Map<Satisfaction, number>();
   const leadTimes: { title: string; days: number }[] = [];
-  for (const item of items) {
-    if (item.purchasedPrice !== null) categoryTotals.set(item.category, (categoryTotals.get(item.category) ?? 0) + item.purchasedPrice);
+  const themeById = new Map(themes.map((t) => [t.id, t]));
+  for (const item of bought) {
+    if (item.price !== null) categoryTotals.set(item.category, (categoryTotals.get(item.category) ?? 0) + item.price);
     if (item.satisfaction !== null) satisfactionCounts.set(item.satisfaction, (satisfactionCounts.get(item.satisfaction) ?? 0) + 1);
-    const start = dayNumber(localCreatedDay(item.createdAt));
+    // 購入までの日数は、テーマから買った持ち物だけ（テーマの作成日→買った日）
+    const theme = item.themeId ? themeById.get(item.themeId) : undefined;
+    if (!theme) continue;
+    const start = dayNumber(localCreatedDay(theme.createdAt));
     const end = dayNumber(item.purchasedDate);
-    if (start !== null && end !== null && end >= start) leadTimes.push({ title: item.title, days: end - start });
+    if (start !== null && end !== null && end >= start) leadTimes.push({ title: item.name, days: end - start });
   }
   leadTimes.sort((a, b) => a.days - b.days);
   const middle = Math.floor(leadTimes.length / 2);
   const medianDays = leadTimes.length === 0 ? null : leadTimes.length % 2 ? leadTimes[middle].days : (leadTimes[middle - 1].days + leadTimes[middle].days) / 2;
-  return { year, count: items.length, totalPrice: priced.reduce((sum, item) => sum + item.purchasedPrice!, 0), missingPrices: items.length - priced.length,
+  return { year, count: bought.length, totalPrice: priced.reduce((sum, item) => sum + item.price!, 0), missingPrices: bought.length - priced.length,
     categoryTotals: [...categoryTotals].sort((a, b) => b[1] - a[1]), satisfactionCounts,
     medianDays, longest: leadTimes[leadTimes.length - 1] ?? null };
 }

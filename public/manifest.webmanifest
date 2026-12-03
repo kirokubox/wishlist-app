@@ -1,7 +1,7 @@
 {
-  "name": "買いものリスト",
-  "short_name": "買いもの",
-  "description": "欲しい気持ちを一度置いて、納得して買うためのリスト",
+  "name": "かいもの帳",
+  "short_name": "かいもの帳",
+  "description": "手持ちとほしいものを照らし合わせる、買い物のときのリスト",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

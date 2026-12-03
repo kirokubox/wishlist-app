@@ -134,7 +134,7 @@ const drawToJpeg = (source: ImageBitmap | HTMLImageElement, width: number, heigh
 
 // FileReaderで先にメモリへ読み込んでからImage要素でデコードするフォールバック。
 // createImageBitmapが使えない・失敗する端末向け。
-const decodeViaImageElement = async (file: File): Promise<Blob> => {
+const decodeViaImageElement = async (file: Blob): Promise<Blob> => {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -153,7 +153,7 @@ const decodeViaImageElement = async (file: File): Promise<Blob> => {
 // 撮影写真は数MBあるため、保存前に長辺1280px・JPEGへ圧縮する。
 // 失敗しても元Fileを返さない（Androidでは選択ファイルが後から読めなくなることがあり、
 // 読めないFileをIndexedDBへ入れると保存が静かに失敗するため）。読めない場合は例外を投げる。
-export const compressImage = async (file: File): Promise<Blob> => {
+export const compressImage = async (file: Blob): Promise<Blob> => {
   try {
     const bitmap = await createImageBitmap(file);
     try {
@@ -167,6 +167,35 @@ export const compressImage = async (file: File): Promise<Blob> => {
     } catch (fallbackError) {
       throw new Error(`写真を読み込めませんでした（${errorMessage(primaryError)} ／ ${errorMessage(fallbackError)}）`);
     }
+  }
+};
+
+/**
+ * 追加読み込みの写真（v1.0.0）：長辺1280px以下のJPEGはそのまま、それ以外は候補写真と同じ圧縮をかける。
+ * Claudeが作るZIPの写真は縮めていないことがあるため。
+ */
+export const fitImportedPhoto = async (blob: Blob): Promise<Blob> => {
+  // 中身で判定する（ZIPから読んだ写真は拡張子に合わせて image/jpeg の印が付いているため）
+  const head = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      if (isJpeg && Math.max(bitmap.width, bitmap.height) <= 1280) return blob.type === "image/jpeg" ? blob : new Blob([blob], { type: "image/jpeg" });
+      return await drawToJpeg(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return compressImage(blob);
+  }
+};
+
+/** 追加読み込み：写真を足す（既存の写真は消さない・上書きしない） */
+export const addPhotos = async (photos: ReadonlyMap<string, Blob>): Promise<void> => {
+  for (const [id, blob] of photos) {
+    if (await getPhoto(id)) continue;
+    await putPhoto(id, blob);
   }
 };
 

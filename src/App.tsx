@@ -1,25 +1,29 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { APP_VERSION, DATA_KEY, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, isRefillVisible, lastPurchase, mainPhotoId, makeId, nextShowDate, now, photoIdList, photoSlots, releaseDateLabel, satLabels, sats, today } from "./helpers";
+import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today } from "./helpers";
 import { downloadBlob, downloadText } from "./fileUtils";
-import { buildImportPreview } from "./importPreview";
+import { applyImportPreview, buildImportPreview } from "./importPreview";
 import type { ImportPreview } from "./importPreview";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 import { createMarkdown } from "./markdownExport";
 import { Modal } from "./Modal";
-import { buildPhotoBackup, readPhotoBackup } from "./photoBackup";
+import { ChipRow, KindPicker, KindStrip, LeftoverKindForm, OwnedDetail, OwnedForm, OwnedView, ReleaseForm, defaultOwnedFilter } from "./OwnedViews";
+import type { OwnedDraftResult, OwnedFilter } from "./OwnedViews";
+import { detachRefill, hasLeftover, leftoverFrom, sameKindOwned, shouldAskLeftover, unreferencedPhotoIds } from "./ownedLogic";
+import { buildPhotoBackup, readPhotoBackup, readPhotoBackupForAdd } from "./photoBackup";
 import type { MissingPhotos } from "./photoBackup";
-import { compressImage, deletePhoto, photoErrorMessage, putPhoto, replacePhotos } from "./photoStore";
+import { addPhotos, compressImage, deletePhoto, photoErrorMessage, putPhoto, replacePhotos } from "./photoStore";
 import { PhotoThumb } from "./PhotoThumb";
 import { latestPriceChange, sortPriceHistory } from "./priceHistory";
-import { loadData } from "./storage";
+import { loadData, ownedFromTheme, splitRefillName } from "./storage";
+import { SummaryView } from "./SummaryView";
 import { IconButton, OverflowMenu } from "./ui";
-import { purchaseYears, refillIntervalLabel, yearlySummary } from "./yearlySummary";
-import type { ActiveView, Category, PhotoSlot, RefillItem, Satisfaction, WishlistCandidate, WishlistData, WishlistTheme } from "./types";
+import { refillIntervalLabel } from "./yearlySummary";
+import type { ActiveView, Category, OwnedItem, PhotoSlot, RefillItem, Satisfaction, WishlistCandidate, WishlistData, WishlistTheme } from "./types";
 
 // ---------- 本体 ----------
 
-const emptyThemeDraft = { title: "", category: "その他" as Category, releaseDate: "", reason: "", memo: "" };
+const emptyThemeDraft = { title: "", category: "その他" as Category, kind: "", releaseDate: "", reason: "", memo: "" };
 const emptyCandidateDraft = { shop: "", price: "", memo: "" };
 
 // 候補の入力途中を、タブの中だけに一時保存する（v0.6.2）。
@@ -46,18 +50,26 @@ const emptySlotDrafts = (): Record<PhotoSlot, SlotDraft> => ({
   overall: { blob: null, previewUrl: null, removed: false },
   fitting: { blob: null, previewUrl: null, removed: false },
 });
-const emptyPurchaseDraft = () => ({ candidateId: "", date: today(), price: "", satisfaction: "", note: "" });
-const clearedPurchase = { status: "未購入" as const, purchasedDate: "", purchasedPrice: null, purchaseNote: "", purchasedCandidateId: "", satisfaction: null };
+const emptyPurchaseDraft = () => ({ name: "", candidateId: "", date: today(), price: "", satisfaction: "", note: "", endTheme: false });
 const missingPhotosText = ({ photoCount, candidates }: MissingPhotos) => {
   if (photoCount === 0) return "";
   const names = candidates.map(({ themeTitle, candidateName, photoCount: count }) => `${themeTitle}（${candidateName}）${count}枚`).join("、");
   return `入らなかった写真 ${photoCount}枚：${names}`;
 };
+const blankOwned = (patch: Partial<OwnedItem> = {}): OwnedItem => {
+  const stamp = now();
+  return {
+    id: makeId(), name: "", category: "服", kind: "", color: null, tags: [], photoId: null, status: "持ってる",
+    price: null, purchasedDate: "", shop: "", satisfaction: null, purchaseNote: "", modelNumber: "", warrantyUntil: "",
+    size: { width: null, depth: null, height: null }, releasedDate: "", releaseReason: null,
+    refillId: null, themeId: null, candidateId: null, memo: "", createdAt: stamp, updatedAt: stamp, ...patch,
+  };
+};
 
 // 確認・お知らせのダイアログ。onConfirm が無いときは「閉じる」だけのお知らせになる
-type DialogState = { message: string; detail?: string; confirmLabel?: string; danger?: boolean; onConfirm?: () => void };
-// 操作直後のお知らせ。undo があるときは「取り消す」を出す
-type ToastState = { text: string; undo?: () => void };
+type DialogState = { message: string; detail?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean; onConfirm?: () => void };
+// 操作直後のお知らせ。undo があるときは「取り消す」を出す。onDone は取り消されずに消えたときに走る（写真の後片付けなど）
+type ToastState = { text: string; undo?: () => void; onDone?: () => void };
 const TOAST_MS = 6000;
 
 const loadDismissedHints = (): string[] => {
@@ -69,9 +81,20 @@ const loadDismissedHints = (): string[] => {
   }
 };
 
+const MAIN_VIEWS: ActiveView[] = ["search", "owned", "refill", "summary"];
+
 function App() {
   const [initialLoad] = useState(loadData);
-  const [{ themes, refillItems }, setData] = useState<WishlistData>(initialLoad.data);
+  const [data, setDataState] = useState<WishlistData>(initialLoad.data);
+  // 写真の後片付けで「変更後のデータ」をすぐ見るため、最新のデータを ref にも持つ。データの変更は必ず apply を通す
+  const dataRef = useRef(data);
+  const apply = (fn: (d: WishlistData) => WishlistData) => {
+    const next = fn(dataRef.current);
+    dataRef.current = next;
+    setDataState(next);
+    return next;
+  };
+  const { themes, refillItems, ownedItems } = data;
   const [saveBlocked, setSaveBlocked] = useState(Boolean(initialLoad.recovery));
   const [storageError, setStorageError] = useState("");
   /** 設定を開く前のタブ（設定の「‹」で戻る先。v0.6.0） */
@@ -79,19 +102,22 @@ function App() {
   const [activeView, setActiveView] = useState<ActiveView>(() => {
     try {
       const v = localStorage.getItem(VIEW_KEY);
-      return v === "refill" || v === "bought" || v === "search" ? v : "search";
+      if (v === "bought") return "owned"; // v0.6.2までの「買った」タブは持ち物タブになった
+      return MAIN_VIEWS.includes(v as ActiveView) ? (v as ActiveView) : "search";
     } catch {
       return "search";
     }
   });
   const [quickTheme, setQuickTheme] = useState("");
   const [quickRefill, setQuickRefill] = useState("");
-  const [stoppedOpen, setStoppedOpen] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(false);
   const [searchKeyword, setSearchKeyword] = useState("");
-  const [boughtFilters, setBoughtFilters] = useState({ keyword: "", satisfaction: "すべて" });
-  const [selectedBoughtYear, setSelectedBoughtYear] = useState<number | null>(null);
-  const [boughtYearOpen, setBoughtYearOpen] = useState(false);
-  useEffect(() => { if (activeView !== "bought") setBoughtYearOpen(false); }, [activeView]);
+  const [searchKind, setSearchKind] = useState<string | null>(null);
+  const [ownedFilter, setOwnedFilter] = useState<OwnedFilter>(defaultOwnedFilter);
+  const [ownedDetailId, setOwnedDetailId] = useState("");
+  const [ownedForm, setOwnedForm] = useState<{ item: OwnedItem; isNew: boolean; focusBuy?: boolean } | null>(null);
+  const [releaseId, setReleaseId] = useState("");
+  const [leftoverAsk, setLeftoverAsk] = useState<{ refillId: string; productName: string } | null>(null);
   const [editingThemeId, setEditingThemeId] = useState("");
   const [themeDraft, setThemeDraft] = useState(emptyThemeDraft);
   const [restoredCandidateDraft] = useState(loadCandidateDraft);
@@ -108,25 +134,41 @@ function App() {
   const [purchaseThemeId, setPurchaseThemeId] = useState("");
   const [purchaseDraft, setPurchaseDraft] = useState(emptyPurchaseDraft());
   const [editingRefillId, setEditingRefillId] = useState("");
-  const [refillDraft, setRefillDraft] = useState({ name: "", intervalMonths: String(DEFAULT_INTERVAL_MONTHS) });
+  const [refillDraft, setRefillDraft] = useState({ purpose: "", productName: "", intervalMonths: String(DEFAULT_INTERVAL_MONTHS) });
   const [waitingOpen, setWaitingOpen] = useState(false);
-  const [overlayPhoto, setOverlayPhoto] = useState<{ photoId: string; label: string } | null>(null);
+  const [overlayPhoto, setOverlayPhoto] = useState<{ photoId: string; label: string; category?: Category; kind?: string } | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const [importPhotos, setImportPhotos] = useState<Map<string, Blob> | null>(null);
   const [importMessage, setImportMessage] = useState("");
   const [photoBackupBusy, setPhotoBackupBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const [toast, setToastState] = useState<ToastState | null>(null);
+  const toastRef = useRef<ToastState | null>(null);
   const [dismissedHints, setDismissedHints] = useState<string[]>(loadDismissedHints);
+
+  /** お知らせを出す（前のお知らせが取り消されずに消えるときは、その後片付けを走らせる） */
+  const showToast = (next: ToastState | null) => {
+    const prev = toastRef.current;
+    toastRef.current = next;
+    setToastState(next);
+    if (prev && prev !== next) prev.onDone?.();
+  };
+  const undoToast = () => {
+    const current = toastRef.current;
+    toastRef.current = null;
+    setToastState(null);
+    current?.undo?.();
+  };
 
   useEffect(() => {
     if (saveBlocked) return;
     try {
-      localStorage.setItem(DATA_KEY, JSON.stringify({ version: 4, themes, refillItems }));
+      localStorage.setItem(DATA_KEY, JSON.stringify({ version: DATA_VERSION, themes, refillItems, ownedItems }));
       setStorageError("");
     } catch {
       setStorageError("保存できませんでした。画面を閉じず、設定からバックアップを保存してください。端末の空き容量も確認してください。");
     }
-  }, [themes, refillItems, saveBlocked]);
+  }, [themes, refillItems, ownedItems, saveBlocked]);
   useEffect(() => {
     try {
       localStorage.setItem(VIEW_KEY, activeView);
@@ -157,19 +199,37 @@ function App() {
   }, [candidateFormThemeId, editingCandidateId, candidateDraft, themes]);
   useEffect(() => {
     if (!restoredCandidateDraft || !themes.some((t) => t.id === restoredCandidateDraft.themeId)) return;
-    setToast({ text: "入力途中の候補を戻しました。写真は選び直してください" });
+    showToast({ text: "入力途中の候補を戻しました。写真は選び直してください" });
     // 起動時の1回だけ
   }, []);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    const timer = window.setTimeout(() => showToast(null), TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const updateThemes = (fn: (all: WishlistTheme[]) => WishlistTheme[]) => setData((d) => ({ ...d, themes: fn(d.themes) }));
-  const updateRefills = (fn: (all: RefillItem[]) => RefillItem[]) => setData((d) => ({ ...d, refillItems: fn(d.refillItems) }));
+  /** どの候補・持ち物からも参照されなくなった写真だけを消す（持ち物は候補の写真を共有するため） */
+  const dropUnreferencedPhotos = (ids: readonly (string | null | undefined)[]) => {
+    unreferencedPhotoIds(ids, dataRef.current).forEach((id) => deletePhoto(id).catch(() => {}));
+  };
+
+  const updateThemes = (fn: (all: WishlistTheme[]) => WishlistTheme[]) => apply((d) => ({ ...d, themes: fn(d.themes) }));
+  const updateRefills = (fn: (all: RefillItem[]) => RefillItem[]) => apply((d) => ({ ...d, refillItems: fn(d.refillItems) }));
+  const updateOwned = (fn: (all: OwnedItem[]) => OwnedItem[]) => apply((d) => ({ ...d, ownedItems: fn(d.ownedItems) }));
   const updateTheme = (id: string, fn: (theme: WishlistTheme) => WishlistTheme) => updateThemes((all) => all.map((t) => (t.id === id ? { ...fn(t), updatedAt: now() } : t)));
   const updateRefill = (id: string, fn: (item: RefillItem) => RefillItem) => updateRefills((all) => all.map((r) => (r.id === id ? { ...fn(r), updatedAt: now() } : r)));
+  const updateOwnedItem = (id: string, fn: (item: OwnedItem) => OwnedItem) => updateOwned((all) => all.map((o) => (o.id === id ? { ...fn(o), updatedAt: now() } : o)));
+
+  /** 持ち物タブを、決めた絞り込みで開く（照らし合わせの「すべて」・集計・余りあり から） */
+  const openOwned = (patch: Partial<OwnedFilter>) => {
+    setOwnedFilter({ ...defaultOwnedFilter(), ...patch });
+    setOverlayPhoto(null);
+    setActiveView("owned");
+  };
+  const openOwnedDetail = (item: OwnedItem) => {
+    setOverlayPhoto(null);
+    setOwnedDetailId(item.id);
+  };
 
   // ----- クイック追加（名前だけで登録できることを最優先） -----
 
@@ -177,7 +237,7 @@ function App() {
     e.preventDefault();
     const title = quickTheme.trim();
     if (!title) return;
-    updateThemes((all) => [{ id: makeId(), title, category: "その他", status: "未購入", releaseDate: "", reason: "", memo: "", purchasedDate: "", purchasedPrice: null, purchaseNote: "", purchasedCandidateId: "", satisfaction: null, candidates: [], createdAt: now(), updatedAt: now() }, ...all]);
+    updateThemes((all) => [{ id: makeId(), title, category: "その他", kind: "", status: "未購入", releaseDate: "", reason: "", memo: "", purchasedDate: "", purchasedPrice: null, purchaseNote: "", purchasedCandidateId: "", satisfaction: null, candidates: [], createdAt: now(), updatedAt: now() }, ...all]);
     setQuickTheme("");
   };
 
@@ -185,7 +245,9 @@ function App() {
     e.preventDefault();
     const name = quickRefill.trim();
     if (!name) return;
-    updateRefills((all) => [{ id: makeId(), name, intervalMonths: DEFAULT_INTERVAL_MONTHS, purchases: [], resurfacedAt: null, createdAt: now(), updatedAt: now() }, ...all]);
+    // 「用途：商品名」と打てば分けて入る。「：」が無ければ用途だけ
+    const { purpose, productName } = splitRefillName(name);
+    updateRefills((all) => [{ id: makeId(), purpose, productName, intervalMonths: DEFAULT_INTERVAL_MONTHS, purchases: [], resurfacedAt: null, createdAt: now(), updatedAt: now() }, ...all]);
     setQuickRefill("");
   };
 
@@ -193,7 +255,7 @@ function App() {
 
   const startEditTheme = (theme: WishlistTheme) => {
     setEditingThemeId(theme.id);
-    setThemeDraft({ title: theme.title, category: theme.category, releaseDate: theme.releaseDate, reason: theme.reason, memo: theme.memo });
+    setThemeDraft({ title: theme.title, category: theme.category, kind: theme.kind, releaseDate: theme.releaseDate, reason: theme.reason, memo: theme.memo });
     closeCandidateForm();
     setPurchaseThemeId("");
   };
@@ -201,17 +263,18 @@ function App() {
   const submitThemeEdit = (e: FormEvent) => {
     e.preventDefault();
     if (!themeDraft.title.trim()) return;
-    updateTheme(editingThemeId, (t) => ({ ...t, ...themeDraft, title: themeDraft.title.trim() }));
+    updateTheme(editingThemeId, (t) => ({ ...t, ...themeDraft, title: themeDraft.title.trim(), kind: themeDraft.kind.trim() }));
     setEditingThemeId("");
   };
 
   const stopTheme = (theme: WishlistTheme) => setDialog({
-    message: `「${theme.title}」をやめた記録へ移しますか？`,
+    message: `「${theme.title}」をやめたにしますか？`,
+    detail: "「終えたもの」へ移ります。あとから戻せます。",
     confirmLabel: "やめたにする",
     onConfirm: () => {
       updateTheme(theme.id, (t) => ({ ...t, status: "やめた" }));
       setEditingThemeId("");
-      setToast({ text: `「${theme.title}」をやめたへ移しました`, undo: () => updateTheme(theme.id, (t) => ({ ...t, status: "未購入" })) });
+      showToast({ text: `「${theme.title}」をやめたにしました`, undo: () => updateTheme(theme.id, (t) => ({ ...t, status: "未購入" })) });
     },
   });
 
@@ -222,14 +285,13 @@ function App() {
 
   const deleteTheme = (theme: WishlistTheme) => setDialog({
     message: `「${theme.title}」を削除しますか？`,
-    detail: "候補と写真も一緒に削除されます。",
+    detail: "候補と写真も一緒に削除されます。このテーマから入れた持ち物は残ります。",
     confirmLabel: "削除",
     danger: true,
     onConfirm: () => {
-      theme.candidates.forEach((c) => {
-        photoIdList(c.photos).forEach((photoId) => deletePhoto(photoId).catch(() => {}));
-      });
+      const ids = theme.candidates.flatMap((c) => photoIdList(c.photos));
       updateThemes((all) => all.filter((t) => t.id !== theme.id));
+      dropUnreferencedPhotos(ids);
       setEditingThemeId("");
       setPurchaseThemeId("");
     },
@@ -330,7 +392,8 @@ function App() {
           ? t.candidates.map((c) => (c.id === editing.id ? { ...c, ...fields, updatedAt: now() } : c))
           : [...t.candidates, { id: makeId(), ...fields, priceHistory: [], createdAt: now(), updatedAt: now() }],
       }));
-      obsoletePhotoIds.forEach((photoId) => deletePhoto(photoId).catch(() => {}));
+      // 差し替えた写真を持ち物がまだ使っていれば残す
+      dropUnreferencedPhotos(obsoletePhotoIds);
       closeCandidateForm();
     } catch (error) {
       setDialog({ message: "写真の保存に失敗しました。もう一度お試しください。", detail: photoErrorMessage(error) });
@@ -341,12 +404,12 @@ function App() {
 
   const deleteCandidate = (theme: WishlistTheme, candidate: WishlistCandidate) => setDialog({
     message: `候補「${candidate.shop}」を削除しますか？`,
-    detail: "写真も削除されます。",
+    detail: "写真も削除されます（持ち物で使っている写真は残ります）。",
     confirmLabel: "削除",
     danger: true,
     onConfirm: () => {
-      photoIdList(candidate.photos).forEach((photoId) => deletePhoto(photoId).catch(() => {}));
       updateTheme(theme.id, (t) => ({ ...t, candidates: t.candidates.filter((c) => c.id !== candidate.id) }));
+      dropUnreferencedPhotos(photoIdList(candidate.photos));
     },
   });
 
@@ -375,13 +438,12 @@ function App() {
     setCandidateDraft((current) => ({ ...current, price: price === null ? "" : String(price) }));
   };
 
-  // ----- 購入（1ダイアログ・全項目任意。あとから編集も同じフォーム） -----
+  // ----- 買った（v1.0.0：持ち物を1件作る。テーマは「このテーマを終える」がオンのときだけ終える） -----
 
   const startPurchase = (theme: WishlistTheme) => {
     setPurchaseThemeId(theme.id);
-    setPurchaseDraft(theme.status === "買った"
-      ? { candidateId: theme.purchasedCandidateId, date: theme.purchasedDate || today(), price: theme.purchasedPrice === null ? "" : String(theme.purchasedPrice), satisfaction: theme.satisfaction ? String(theme.satisfaction) : "", note: theme.purchaseNote }
-      : { ...emptyPurchaseDraft(), candidateId: theme.candidates[0]?.id ?? "" });
+    // 発売予定のテーマ（1個買えば終わる物）は「終える」を最初からオン
+    setPurchaseDraft({ ...emptyPurchaseDraft(), name: theme.title, candidateId: theme.candidates[0]?.id ?? "", endTheme: Boolean(theme.releaseDate) });
     setEditingThemeId("");
     closeCandidateForm();
   };
@@ -389,51 +451,117 @@ function App() {
   const submitPurchase = (theme: WishlistTheme, e: FormEvent) => {
     e.preventDefault();
     const price = purchaseDraft.price.trim() === "" ? null : Number(purchaseDraft.price);
-    updateTheme(theme.id, (t) => ({
-      ...t,
-      status: "買った",
-      purchasedCandidateId: purchaseDraft.candidateId,
-      purchasedDate: purchaseDraft.date,
-      purchasedPrice: Number.isFinite(price as number) ? price : null,
+    const item = ownedFromTheme(theme, {
+      candidateId: purchaseDraft.candidateId,
+      date: purchaseDraft.date,
+      price: Number.isFinite(price as number) ? price : null,
       satisfaction: purchaseDraft.satisfaction ? (Number(purchaseDraft.satisfaction) as Satisfaction) : null,
-      purchaseNote: purchaseDraft.note,
+      note: purchaseDraft.note,
+      name: purchaseDraft.name,
+    });
+    const endTheme = purchaseDraft.endTheme;
+    const previousStatus = theme.status;
+    apply((d) => ({
+      ...d,
+      ownedItems: [item, ...d.ownedItems],
+      themes: endTheme ? d.themes.map((t) => (t.id === theme.id ? { ...t, status: "買った", updatedAt: now() } : t)) : d.themes,
     }));
     setPurchaseThemeId("");
-    if (theme.status !== "買った") {
-      setActiveView("bought");
-      // 押し間違いは直後のお知らせから戻せる（「購入を取り消す」と同じ処理）
-      setToast({
-        text: `「${theme.title}」を買ったへ移しました`,
-        undo: () => {
-          updateTheme(theme.id, (t) => ({ ...t, ...clearedPurchase }));
-          setActiveView("search");
-        },
-      });
-    }
+    // 押し間違いは直後のお知らせから戻せる（作った持ち物を消し、テーマの状態を戻す）
+    showToast({
+      text: `「${item.name}」を持ち物に入れました`,
+      undo: () => apply((d) => ({
+        ...d,
+        ownedItems: d.ownedItems.filter((o) => o.id !== item.id),
+        themes: endTheme ? d.themes.map((t) => (t.id === theme.id ? { ...t, status: previousStatus, updatedAt: now() } : t)) : d.themes,
+      })),
+    });
   };
 
-  const cancelPurchaseRecord = (theme: WishlistTheme) => setDialog({
-    message: "購入記録を取り消して「ほしいもの」に戻しますか？",
-    confirmLabel: "購入を取り消す",
+  // ----- 持ち物 -----
+
+  const startAddOwned = () => setOwnedForm({
+    item: blankOwned({
+      category: ownedFilter.category ?? "服",
+      kind: ownedFilter.kind ?? "",
+      status: ownedFilter.status === "余り" ? "余り" : "持ってる",
+    }),
+    isNew: true,
+  });
+
+  const saveOwned = async ({ item, photo, removePhoto }: OwnedDraftResult) => {
+    const isNew = ownedForm?.isNew ?? false;
+    const previousPhotoId = item.photoId;
+    let photoId = item.photoId;
+    if (photo) {
+      photoId = makeId();
+      await putPhoto(photoId, photo);
+    } else if (removePhoto) {
+      photoId = null;
+    }
+    const saved: OwnedItem = { ...item, photoId, updatedAt: now() };
+    updateOwned((all) => (isNew ? [saved, ...all] : all.map((o) => (o.id === saved.id ? saved : o))));
+    if (previousPhotoId && previousPhotoId !== photoId) dropUnreferencedPhotos([previousPhotoId]);
+    setOwnedForm(null);
+    if (isNew) showToast({ text: `「${saved.name}」を持ち物に入れました` });
+  };
+
+  const deleteOwned = (item: OwnedItem) => setDialog({
+    message: `「${item.name}」を削除しますか？`,
+    detail: "記録ごと消えます。手放した記録を残したいときは「手放した」を使ってください。",
+    confirmLabel: "削除",
     danger: true,
     onConfirm: () => {
-      updateTheme(theme.id, (t) => ({ ...t, ...clearedPurchase }));
-      setPurchaseThemeId("");
+      updateOwned((all) => all.filter((o) => o.id !== item.id));
+      dropUnreferencedPhotos([item.photoId]);
+      setOwnedDetailId("");
+      setOwnedForm(null);
     },
   });
+
+  const releaseOwned = (item: OwnedItem, date: string, reason: OwnedItem["releaseReason"]) => {
+    updateOwnedItem(item.id, (o) => ({ ...o, status: "手放した", releasedDate: date, releaseReason: reason }));
+    setReleaseId("");
+    setOwnedDetailId("");
+    showToast({
+      text: `「${item.name}」を手放したにしました`,
+      undo: () => updateOwnedItem(item.id, (o) => ({ ...o, status: item.status, releasedDate: item.releasedDate, releaseReason: item.releaseReason })),
+    });
+  };
+
+  const backToOwned = (item: OwnedItem) => {
+    updateOwnedItem(item.id, (o) => ({ ...o, status: "持ってる", releasedDate: "", releaseReason: null }));
+    setOwnedDetailId("");
+  };
+
+  /** 余りを使い切った：確認なしで消し、取り消せるお知らせを出す（記録は残さない） */
+  const useUpLeftover = (item: OwnedItem) => {
+    const index = dataRef.current.ownedItems.findIndex((o) => o.id === item.id);
+    updateOwned((all) => all.filter((o) => o.id !== item.id));
+    setOwnedDetailId("");
+    showToast({
+      text: `「${item.name}」を使い切りました`,
+      undo: () => updateOwned((all) => {
+        const next = [...all];
+        next.splice(Math.max(0, Math.min(index, next.length)), 0, item);
+        return next;
+      }),
+      onDone: () => dropUnreferencedPhotos([item.photoId]),
+    });
+  };
 
   // ----- 補充リスト -----
 
   const buyRefill = (item: RefillItem) => {
     updateRefill(item.id, (r) => ({ ...r, purchases: [today(), ...r.purchases], resurfacedAt: null }));
     // 押し間違いは直後のお知らせから戻せる（押す前の購入履歴と再表示の状態へ戻す）
-    setToast({ text: `「${item.name}」を買ったにしました`, undo: () => updateRefill(item.id, (r) => ({ ...r, purchases: item.purchases, resurfacedAt: item.resurfacedAt })) });
+    showToast({ text: `「${refillName(item)}」を買ったにしました`, undo: () => updateRefill(item.id, (r) => ({ ...r, purchases: item.purchases, resurfacedAt: item.resurfacedAt })) });
   };
 
   const resurfaceRefill = (item: RefillItem) => updateRefill(item.id, (r) => ({ ...r, resurfacedAt: today() }));
 
   const undoRefillPurchase = (item: RefillItem) => setDialog({
-    message: `「${item.name}」の前回の購入記録（${dateLabel(lastPurchase(item))}）を取り消しますか？`,
+    message: `「${refillName(item)}」の前回の購入記録（${dateLabel(lastPurchase(item))}）を取り消しますか？`,
     confirmLabel: "記録を取り消す",
     danger: true,
     onConfirm: () => updateRefill(item.id, (r) => ({ ...r, purchases: r.purchases.slice(1) })),
@@ -441,44 +569,65 @@ function App() {
 
   const startEditRefill = (item: RefillItem) => {
     setEditingRefillId(item.id);
-    setRefillDraft({ name: item.name, intervalMonths: String(item.intervalMonths) });
+    setRefillDraft({ purpose: item.purpose, productName: item.productName, intervalMonths: String(item.intervalMonths) });
   };
 
   const submitRefillEdit = (e: FormEvent) => {
     e.preventDefault();
-    const name = refillDraft.name.trim();
-    if (!name) return;
+    const purpose = refillDraft.purpose.trim();
+    if (!purpose) return;
+    const before = refillItems.find((r) => r.id === editingRefillId);
+    const productName = refillDraft.productName.trim();
     const interval = Math.min(24, Math.max(1, Math.round(Number(refillDraft.intervalMonths)) || DEFAULT_INTERVAL_MONTHS));
-    updateRefill(editingRefillId, (r) => ({ ...r, name, intervalMonths: interval }));
+    updateRefill(editingRefillId, (r) => ({ ...r, purpose, productName, intervalMonths: interval }));
     setEditingRefillId("");
+    // 商品名を変えたときだけ、前の商品が残っているかを1回だけ聞く
+    if (before && shouldAskLeftover(before.productName, productName)) {
+      const previous = before.productName.trim();
+      setDialog({
+        message: `前の「${previous}」はまだ残っていますか？`,
+        detail: "残っていれば、持ち物の「余り」に入れておけます。",
+        confirmLabel: "残ってる",
+        cancelLabel: "残ってない",
+        onConfirm: () => setLeftoverAsk({ refillId: before.id, productName: previous }),
+      });
+    }
+  };
+
+  const addLeftover = (kind: string) => {
+    if (!leftoverAsk) return;
+    const item = leftoverFrom({ id: leftoverAsk.refillId }, leftoverAsk.productName, kind, now(), makeId());
+    updateOwned((all) => [item, ...all]);
+    setLeftoverAsk(null);
+    showToast({ text: `「${item.name}」を余りに入れました`, undo: () => updateOwned((all) => all.filter((o) => o.id !== item.id)) });
   };
 
   const deleteRefill = (item: RefillItem) => setDialog({
-    message: `「${item.name}」を補充リストから削除しますか？`,
-    detail: "購入履歴も消えます。",
+    message: `「${refillName(item)}」を補充リストから削除しますか？`,
+    detail: hasLeftover(ownedItems, item.id) ? "購入履歴も消えます。この補充の余りは持ち物に残ります。" : "購入履歴も消えます。",
     confirmLabel: "削除",
     danger: true,
     onConfirm: () => {
-      updateRefills((all) => all.filter((r) => r.id !== item.id));
+      apply((d) => ({ ...d, refillItems: d.refillItems.filter((r) => r.id !== item.id), ownedItems: detachRefill(d.ownedItems, item.id, now()) }));
       setEditingRefillId("");
     },
   });
 
   // ----- 入出力 -----
 
-  const exportJson = () => downloadText(`wishlist-backup-${today()}.json`, JSON.stringify({ version: 4, themes, refillItems, exportedAt: now() }, null, 2), "application/json");
+  const exportJson = () => downloadText(`wishlist-backup-${today()}.json`, JSON.stringify({ version: DATA_VERSION, themes, refillItems, ownedItems, exportedAt: now() }, null, 2), "application/json");
   const exportWithPhotos = async () => {
     setPhotoBackupBusy(true);
     setImportMessage("");
     try {
-      const backup = await buildPhotoBackup({ themes, refillItems }, now(), today());
+      const backup = await buildPhotoBackup(dataRef.current, now(), today());
       downloadBlob(backup.fileName, backup.blob);
       if (backup.missingPhotos.photoCount > 0) {
         const detail = missingPhotosText(backup.missingPhotos);
         setImportMessage(`写真つきバックアップを保存しました（写真 ${backup.photoCount} 枚・入らなかった写真 ${backup.missingPhotos.photoCount} 枚）`);
         setDialog({
           message: "写真つきバックアップを保存しました",
-          detail: `読み出せた写真だけをZIPへ入れました。${detail}。候補を開き、写真を撮り直してください。`,
+          detail: `読み出せた写真だけをZIPへ入れました。${detail}。候補や持ち物を開き、写真を撮り直してください。`,
         });
       } else {
         setImportMessage(`写真つきバックアップを保存しました（写真 ${backup.photoCount} 枚）`);
@@ -499,7 +648,7 @@ function App() {
       setImportMessage("");
       setDialog({
         message: "写真つきバックアップから戻しますか？",
-        detail: `いまのテーマ・候補・補充・写真を、ZIPの内容（テーマ ${backup.data.themes.length}件・候補 ${candidateCount}件・補充 ${backup.data.refillItems.length}件・写真 ${backup.photoCount}枚）へ入れ替えます。${missingDetail ? `${missingDetail}はZIPに含まれていないため、復元後に「読込失敗」と表示されます。` : ""}この操作は取り消せません。`,
+        detail: `いまのテーマ・候補・持ち物・補充・写真を、ZIPの内容（テーマ ${backup.data.themes.length}件・候補 ${candidateCount}件・持ち物 ${backup.data.ownedItems.length}件・補充 ${backup.data.refillItems.length}件・写真 ${backup.photoCount}枚）へ入れ替えます。${missingDetail ? `${missingDetail}はZIPに含まれていないため、復元後に「読込失敗」と表示されます。` : ""}この操作は取り消せません。`,
         confirmLabel: "写真ごと入れ替える",
         danger: true,
         onConfirm: () => {
@@ -507,8 +656,9 @@ function App() {
           replacePhotos(backup.photos)
             .then(() => {
               setSaveBlocked(false);
-              setData(backup.data);
+              apply(() => backup.data);
               setImportPreview(null);
+              setImportPhotos(null);
               setImportMessage(backup.missingPhotos.photoCount > 0
                 ? `写真つきバックアップから戻しました（写真 ${backup.photoCount} 枚・入っていなかった写真 ${backup.missingPhotos.photoCount} 枚）`
                 : `写真つきバックアップから戻しました（写真 ${backup.photoCount} 枚）`);
@@ -521,25 +671,49 @@ function App() {
       setDialog({ message: "写真つきバックアップを読めませんでした", detail: photoErrorMessage(error) });
     }
   };
-  const exportMarkdown = () => downloadText(`wishlist-export-${today()}.md`, createMarkdown({ themes, refillItems }), "text/markdown");
+  /** 写真つきバックアップから、新しい分だけ足す（今のデータと写真は消さない。v1.0.0） */
+  const choosePhotoBackupForAdd = async (file?: File) => {
+    if (!file) return;
+    setImportPreview(null);
+    setImportPhotos(null);
+    setImportMessage("写真つきバックアップを確認しています…");
+    try {
+      const result = await readPhotoBackupForAdd(file, dataRef.current);
+      setImportMessage("");
+      setImportPreview(result.preview);
+      setImportPhotos(result.photos);
+    } catch (error) {
+      setImportMessage("");
+      setDialog({ message: "写真つきバックアップを読めませんでした", detail: photoErrorMessage(error) });
+    }
+  };
+  const exportMarkdown = () => downloadText(`wishlist-export-${today()}.md`, createMarkdown(dataRef.current), "text/markdown");
   const readImportFile = async (file?: File) => {
     setImportMessage("");
     setImportPreview(null);
-    if (file) setImportPreview(buildImportPreview(await file.text(), { themes, refillItems }));
+    setImportPhotos(null);
+    if (file) setImportPreview(buildImportPreview(await file.text(), dataRef.current));
   };
-  const applyImport = () => {
+  const applyImport = async () => {
     if (!importPreview?.valid) return;
     const preview = importPreview;
+    const photos = importPhotos;
+    if (photos && photos.size > 0) {
+      setImportMessage("写真を保存しています…");
+      try {
+        await addPhotos(photos);
+      } catch (error) {
+        setImportMessage("");
+        setDialog({ message: "写真を保存できませんでした。何も追加していません。", detail: photoErrorMessage(error) });
+        return;
+      }
+    }
     setSaveBlocked(false);
-    setData((current) => ({
-      themes: [...preview.newThemes, ...current.themes].map((theme) => {
-        const add = preview.candidateAdds.find((g) => g.themeId === theme.id);
-        return add ? { ...theme, candidates: [...theme.candidates, ...add.candidates], updatedAt: now() } : theme;
-      }),
-      refillItems: [...preview.newRefills, ...current.refillItems],
-    }));
-    setImportMessage(`追加しました：テーマ ${preview.newThemes.length} 件、候補 ${preview.candidateAdds.reduce((n, g) => n + g.candidates.length, 0) + preview.newThemes.reduce((n, t) => n + t.candidates.length, 0)} 件、補充 ${preview.newRefills.length} 件（すでにあるので飛ばした分：テーマ ${preview.duplicateThemeCount}・候補 ${preview.duplicateCandidateCount}・補充 ${preview.duplicateRefillCount}）`);
+    apply((current) => applyImportPreview(current, preview, now()));
+    const candidateCount = preview.candidateAdds.reduce((n, g) => n + g.candidates.length, 0) + preview.newThemes.reduce((n, t) => n + t.candidates.length, 0);
+    setImportMessage(`追加しました：テーマ ${preview.newThemes.length} 件、候補 ${candidateCount} 件、持ち物 ${preview.newOwned.length} 件、補充 ${preview.newRefills.length} 件${photos ? `、写真 ${photos.size} 枚` : ""}（すでにあるので飛ばした分：テーマ ${preview.duplicateThemeCount}・候補 ${preview.duplicateCandidateCount}・持ち物 ${preview.duplicateOwnedCount}・補充 ${preview.duplicateRefillCount}）`);
     setImportPreview(null);
+    setImportPhotos(null);
   };
 
   const startWithEmptyData = () => setDialog({
@@ -551,8 +725,9 @@ function App() {
     danger: true,
     onConfirm: () => {
       setImportPreview(null);
+      setImportPhotos(null);
       setImportMessage("");
-      setData({ themes: [], refillItems: [] });
+      apply(() => ({ themes: [], refillItems: [], ownedItems: [] }));
       setSaveBlocked(false);
     },
   });
@@ -561,18 +736,18 @@ function App() {
 
   const matchesKeyword = (theme: WishlistTheme, keyword: string) => {
     if (!keyword.trim()) return true;
-    const text = [theme.title, theme.reason, theme.memo, ...theme.candidates.flatMap((c) => [c.shop, c.memo])].join(" ").toLowerCase();
+    const text = [theme.title, theme.kind, theme.reason, theme.memo, ...theme.candidates.flatMap((c) => [c.shop, c.memo])].join(" ").toLowerCase();
     return text.includes(keyword.toLowerCase());
   };
-  const searchThemes = themes.filter((t) => t.status !== "買った" && matchesKeyword(t, searchKeyword));
+  const themeKinds = [...new Set(themes.filter((t) => t.status === "未購入" && t.kind).map((t) => t.kind))]
+    .sort((a, b) => kindOrder(null, a) - kindOrder(null, b) || a.localeCompare(b, "ja"));
+  const kindFilter = searchKind && themeKinds.includes(searchKind) ? searchKind : null;
+  const searchThemes = themes.filter((t) => matchesKeyword(t, searchKeyword) && (kindFilter === null || t.kind === kindFilter));
   const activeSearchThemes = searchThemes.filter((t) => t.status === "未購入");
   const scheduledThemes = activeSearchThemes.filter((t) => t.releaseDate).sort((a, b) => a.releaseDate.localeCompare(b.releaseDate));
   const candidateThemes = activeSearchThemes.filter((t) => !t.releaseDate && t.candidates.length > 0);
   const themeOnlyThemes = activeSearchThemes.filter((t) => !t.releaseDate && t.candidates.length === 0);
-  const stoppedThemes = searchThemes.filter((t) => t.status === "やめた");
-  const boughtThemes = themes
-    .filter((t) => t.status === "買った" && matchesKeyword(t, boughtFilters.keyword) && (boughtFilters.satisfaction === "すべて" || String(t.satisfaction ?? "") === boughtFilters.satisfaction))
-    .sort((a, b) => (b.purchasedDate || b.updatedAt).localeCompare(a.purchasedDate || a.updatedAt));
+  const finishedThemes = searchThemes.filter((t) => t.status !== "未購入").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const visibleRefills = refillItems.filter(isRefillVisible);
   const waitingRefills = refillItems.filter((item) => !isRefillVisible(item)).sort((a, b) => nextShowDate(a).localeCompare(nextShowDate(b)));
 
@@ -580,6 +755,8 @@ function App() {
   const candidateFormTheme = candidateFormThemeId ? themes.find((t) => t.id === candidateFormThemeId) : undefined;
   const purchaseTheme = purchaseThemeId ? themes.find((t) => t.id === purchaseThemeId) : undefined;
   const editingRefill = editingRefillId ? refillItems.find((r) => r.id === editingRefillId) : undefined;
+  const ownedDetail = ownedDetailId ? ownedItems.find((o) => o.id === ownedDetailId) : undefined;
+  const releaseItem = releaseId ? ownedItems.find((o) => o.id === releaseId) : undefined;
 
   // ----- 初回だけ見せる説明 -----
 
@@ -592,9 +769,15 @@ function App() {
     <form className="modal-form" onSubmit={submitThemeEdit}>
       <label>テーマ名<input value={themeDraft.title} onChange={(e) => setThemeDraft({ ...themeDraft, title: e.target.value })} required /></label>
       <div className="grid-2">
-        <label>カテゴリ<select value={themeDraft.category} onChange={(e) => setThemeDraft({ ...themeDraft, category: e.target.value as Category })}>{categories.map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label>カテゴリ<select value={themeDraft.category} onChange={(e) => {
+          const category = e.target.value as Category;
+          // 前のカテゴリの一覧にある種類は、カテゴリを変えたら外す（自由に打った種類は残す）
+          const kind = KINDS[themeDraft.category].includes(themeDraft.kind) && !KINDS[category].includes(themeDraft.kind) ? "" : themeDraft.kind;
+          setThemeDraft({ ...themeDraft, category, kind });
+        }}>{categories.map((v) => <option key={v}>{v}</option>)}</select></label>
         <label>発売日（任意）<input type="date" value={themeDraft.releaseDate} onChange={(e) => setThemeDraft({ ...themeDraft, releaseDate: e.target.value })} /></label>
       </div>
+      <KindPicker key={themeDraft.category} category={themeDraft.category} value={themeDraft.kind} onChange={(kind) => setThemeDraft({ ...themeDraft, kind })} />
       <label>欲しい理由<textarea value={themeDraft.reason} onChange={(e) => setThemeDraft({ ...themeDraft, reason: e.target.value })} placeholder="なぜ欲しいのか。あとで冷静に見返す用" /></label>
       <label>メモ<textarea value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
       <div className="action-row form-actions">
@@ -604,7 +787,7 @@ function App() {
       <div className="action-row sub-actions">
         {theme.status === "未購入"
           ? <button type="button" className="text-btn danger" onClick={() => stopTheme(theme)}>やめたにする</button>
-          : theme.status === "やめた" && <button type="button" className="text-btn" onClick={() => restoreTheme(theme)}><Icon name="rotate-ccw" size={18} />ほしいものに戻す</button>}
+          : <button type="button" className="text-btn" onClick={() => restoreTheme(theme)}><Icon name="rotate-ccw" size={18} />ほしいものに戻す</button>}
         <button type="button" className="text-btn danger" onClick={() => deleteTheme(theme)}><Icon name="trash" size={18} />削除</button>
       </div>
     </form>
@@ -679,6 +862,7 @@ function App() {
 
   const renderPurchaseForm = (theme: WishlistTheme) => (
     <form className="modal-form" onSubmit={(e) => submitPurchase(theme, e)}>
+      <label>持ち物の名前<input value={purchaseDraft.name} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, name: e.target.value })} placeholder={theme.title} /></label>
       {theme.candidates.length > 0 && (
         <label>買った候補<select value={purchaseDraft.candidateId} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, candidateId: e.target.value })}>
           <option value="">テーマそのもの（候補以外）</option>
@@ -694,21 +878,24 @@ function App() {
         {sats.map((v) => <option key={v} value={v}>{v}：{satLabels[v]}</option>)}
       </select></label>
       <label>一言（任意）<input value={purchaseDraft.note} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, note: e.target.value })} placeholder="よかった点・後悔など" /></label>
+      <label className="switch-row">
+        <span className="switch-text">
+          <span>このテーマを終える</span>
+          <span className="meta">{purchaseDraft.endTheme ? "ほしいものから「終えたもの」へ移します" : "テーマはほしいものに残ります"}</span>
+        </span>
+        <input type="checkbox" role="switch" className="switch" checked={purchaseDraft.endTheme} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, endTheme: e.target.checked })} />
+      </label>
       <div className="action-row form-actions">
-        <button className="btn primary" type="submit"><Icon name="circle-check" size={18} />{theme.status === "買った" ? "記録を保存" : "買ったにする"}</button>
+        <button className="btn primary" type="submit"><Icon name="circle-check" size={18} />持ち物に入れる</button>
         <button className="btn" type="button" onClick={() => setPurchaseThemeId("")}>キャンセル</button>
       </div>
-      {theme.status === "買った" && (
-        <div className="action-row sub-actions">
-          <button type="button" className="text-btn danger" onClick={() => cancelPurchaseRecord(theme)}>購入を取り消す</button>
-        </div>
-      )}
     </form>
   );
 
   const renderRefillEditForm = (item: RefillItem) => (
     <form className="modal-form" onSubmit={submitRefillEdit}>
-      <label>品名<input value={refillDraft.name} onChange={(e) => setRefillDraft({ ...refillDraft, name: e.target.value })} required /></label>
+      <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
+      <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
       <label>再表示までの月数<input type="number" inputMode="numeric" min={1} max={24} value={refillDraft.intervalMonths} onChange={(e) => setRefillDraft({ ...refillDraft, intervalMonths: e.target.value })} /></label>
       <div className="action-row form-actions">
         <button className="btn primary" type="submit">保存する</button>
@@ -737,7 +924,7 @@ function App() {
             <div className="thumb-strip">
               {slotsWithPhoto.map((s) => (
                 <div className="thumb-wrap" key={s.key}>
-                  <PhotoThumb photoId={candidate.photos[s.key]} className="thumb" onClick={() => setOverlayPhoto({ photoId: candidate.photos[s.key]!, label: s.label })} />
+                  <PhotoThumb photoId={candidate.photos[s.key]} className="thumb" onClick={() => setOverlayPhoto({ photoId: candidate.photos[s.key]!, label: s.label, category: theme.category, kind: theme.status === "未購入" ? theme.kind : "" })} />
                   <span className="thumb-label">{s.label}</span>
                 </div>
               ))}
@@ -768,15 +955,18 @@ function App() {
     <article className="card theme-card" key={theme.id}>
       <div className="card-head">
         <div className="card-head-main">
-          <h3>{theme.title}</h3>
-          <p className="meta">{[theme.category, releaseDateLabel(theme.releaseDate), `登録 ${dateShort(theme.createdAt)}`].filter(Boolean).join(" · ")}</p>
+          <h3>{theme.status !== "未購入" && <span className="status-pill">{theme.status}</span>}{theme.title}</h3>
+          <p className="meta">{[[theme.category, theme.kind].filter(Boolean).join("・"), releaseDateLabel(theme.releaseDate), `登録 ${dateShort(theme.createdAt)}`].filter(Boolean).join(" · ")}</p>
         </div>
         <IconButton icon="pencil" label={`「${theme.title}」を編集`} onClick={() => startEditTheme(theme)} />
       </div>
       {theme.reason && <p className="reason">{theme.reason}</p>}
       {theme.memo && <p className="memo">{theme.memo}</p>}
       {theme.candidates.length > 0 && <div className="candidate-list">{theme.candidates.map((c) => renderCandidateRow(theme, c))}</div>}
-      {theme.status === "やめた" ? (
+      {theme.status === "未購入" && theme.kind && (
+        <KindStrip category={theme.category} kind={theme.kind} items={sameKindOwned(ownedItems, theme.category, theme.kind)} onOpen={openOwnedDetail} onShowAll={(category, kind) => openOwned({ category, kind })} />
+      )}
+      {theme.status !== "未購入" ? (
         <div className="action-row">
           <button className="btn small" type="button" onClick={() => restoreTheme(theme)}><Icon name="rotate-ccw" size={18} />ほしいものに戻す</button>
         </div>
@@ -796,7 +986,8 @@ function App() {
         <button className="send-btn" type="submit" disabled={!quickTheme.trim()} aria-label="ほしいものを追加"><Icon name="plus" /></button>
       </form>
       <label className="search-box"><Icon name="search" size={18} /><input value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} placeholder="検索" aria-label="ほしいものを検索" /></label>
-      {activeSearchThemes.length === 0 && <p className="empty">ほしいものはまだありません。</p>}
+      {themeKinds.length > 0 && <ChipRow label="種類で絞り込む" items={themeKinds} value={kindFilter} onChange={setSearchKind} />}
+      {activeSearchThemes.length === 0 && <p className="empty">{kindFilter || searchKeyword.trim() ? "当てはまるほしいものはありません。" : "ほしいものはまだありません。"}</p>}
       {([
         ["発売予定", scheduledThemes],
         ["候補あり", candidateThemes],
@@ -807,13 +998,13 @@ function App() {
           <div className="card-list">{items.map(renderThemeCard)}</div>
         </section>
       ))}
-      {stoppedThemes.length > 0 && (
+      {finishedThemes.length > 0 && (
         <section className="list-section">
-          <button className="section-toggle" type="button" aria-expanded={stoppedOpen} onClick={() => setStoppedOpen(!stoppedOpen)}>
-            <span className={stoppedOpen ? "fold-caret open" : "fold-caret"}><Icon name="chevron-right" size={18} /></span>
-            <span>やめた</span><span className="count">{stoppedThemes.length}</span>
+          <button className="section-toggle" type="button" aria-expanded={finishedOpen} onClick={() => setFinishedOpen(!finishedOpen)}>
+            <span className={finishedOpen ? "fold-caret open" : "fold-caret"}><Icon name="chevron-right" size={18} /></span>
+            <span>終えたもの</span><span className="count">{finishedThemes.length}</span>
           </button>
-          {stoppedOpen && <div className="card-list">{stoppedThemes.map(renderThemeCard)}</div>}
+          {finishedOpen && <div className="card-list">{finishedThemes.map(renderThemeCard)}</div>}
         </section>
       )}
     </div>
@@ -822,18 +1013,21 @@ function App() {
   const renderRefillRow = (item: RefillItem) => (
     <div className="refill-row" key={item.id}>
       <div className="row-main">
-        <b className="row-title">{item.name}</b>
-        <p className="row-sub"><span className="nowrap">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "まだ買っていない"}</span> · <span className="nowrap">{item.intervalMonths}ヶ月ごと</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}</p>
+        <b className="row-title">{refillName(item)}</b>
+        <p className="row-sub">
+          <span className="nowrap">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "まだ買っていない"}</span> · <span className="nowrap">{item.intervalMonths}ヶ月ごと</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}
+          {hasLeftover(ownedItems, item.id) && <> · <button type="button" className="leftover-link" onClick={() => openOwned({ status: "余り" })}>余りあり</button></>}
+        </p>
       </div>
       <button className="btn small primary" type="button" onClick={() => buyRefill(item)}><Icon name="circle-check" size={18} />買った</button>
-      <IconButton icon="pencil" label={`「${item.name}」を編集`} onClick={() => startEditRefill(item)} />
+      <IconButton icon="pencil" label={`「${refillName(item)}」を編集`} onClick={() => startEditRefill(item)} />
     </div>
   );
 
   const renderRefillView = () => (
     <div className="screen-body">
       <form className="quick-add" onSubmit={submitQuickRefill}>
-        <input value={quickRefill} onChange={(e) => setQuickRefill(e.target.value)} placeholder="日用品などを名前だけで追加" aria-label="品名" />
+        <input value={quickRefill} onChange={(e) => setQuickRefill(e.target.value)} placeholder="用途：商品名 で追加" aria-label="用途と商品名" />
         <button className="send-btn" type="submit" disabled={!quickRefill.trim()} aria-label="補充を追加"><Icon name="plus" /></button>
       </form>
       {!dismissedHints.includes("refill") && (
@@ -855,12 +1049,16 @@ function App() {
             {waitingRefills.map((item) => (
               <div className="refill-row waiting" key={item.id}>
                 <div className="row-main">
-                  <b className="row-title">{item.name}</b>
-                  <p className="row-sub"><span className="nowrap">前回 {dateShort(lastPurchase(item))}</span> · <span className="nowrap">次に出る日 {dateShort(nextShowDate(item))}</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}</p>
+                  <b className="row-title">{refillName(item)}</b>
+                  <p className="row-sub">
+                    <span className="nowrap">前回 {dateShort(lastPurchase(item))}</span> · <span className="nowrap">次に出る日 {dateShort(nextShowDate(item))}</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}
+                    {hasLeftover(ownedItems, item.id) && <> · <button type="button" className="leftover-link" onClick={() => openOwned({ status: "余り" })}>余りあり</button></>}
+                  </p>
                 </div>
                 <OverflowMenu
-                  label={`「${item.name}」の操作`}
+                  label={`「${refillName(item)}」の操作`}
                   items={[
+                    { label: "編集", icon: "pencil", onSelect: () => startEditRefill(item) },
                     { label: "今すぐ表示", icon: "rotate-ccw", onSelect: () => resurfaceRefill(item) },
                     { label: "記録を取り消す", icon: "x", danger: true, onSelect: () => undoRefillPurchase(item) },
                   ]}
@@ -873,65 +1071,27 @@ function App() {
     </div>
   );
 
-  const renderBoughtRow = (theme: WishlistTheme) => {
-    const candidate = theme.candidates.find((c) => c.id === theme.purchasedCandidateId) ?? theme.candidates.find((c) => photoIdList(c.photos).length > 0);
-    const photoId = candidate ? mainPhotoId(candidate.photos) : null;
-    return (
-      <article className="bought-row" key={theme.id}>
-        <PhotoThumb photoId={photoId} className="thumb" onClick={() => photoId && setOverlayPhoto({ photoId, label: theme.title })} />
-        <div className="bought-body">
-          <h3>{theme.title}</h3>
-          <p className="meta">{[dateShort(theme.purchasedDate), fmtPrice(theme.purchasedPrice), candidate?.shop].filter(Boolean).join(" · ")}</p>
-          {theme.satisfaction
-            ? <p className="sat">満足度 {theme.satisfaction}：{satLabels[theme.satisfaction]}</p>
-            : <p className="meta">満足度は未記入（あとから足せます）</p>}
-          {theme.purchaseNote && <p className="memo">{theme.purchaseNote}</p>}
-          {!theme.satisfaction && <button className="btn small" type="button" onClick={() => startPurchase(theme)}><Icon name="pencil" size={18} />満足度を追記</button>}
-        </div>
-        <OverflowMenu
-          label={`「${theme.title}」の操作`}
-          items={[
-            { label: "記録を編集", icon: "pencil", onSelect: () => startPurchase(theme) },
-            { label: "削除", icon: "trash", danger: true, onSelect: () => deleteTheme(theme) },
-          ]}
-        />
-      </article>
-    );
-  };
-
-  const renderBoughtView = () => {
-    const years = purchaseYears(themes);
-    const year = selectedBoughtYear !== null && years.includes(selectedBoughtYear) ? selectedBoughtYear : years[years.length - 1];
-    const current = year === undefined ? null : yearlySummary(themes, year);
-    const index = year === undefined ? -1 : years.indexOf(year);
-    if (boughtYearOpen && current && year !== undefined) return <div className="screen-body bought-year-screen"><section className="card bought-year-card" aria-label="年に買ったもの">
-      <div className="bought-year-nav"><button type="button" className="icon-btn" aria-label="前の年" disabled={index === 0} onClick={() => setSelectedBoughtYear(years[index - 1])}><Icon name="chevron-left" size={20} /></button><h2>{year}年</h2><button type="button" className="icon-btn" aria-label="次の年" disabled={index === years.length - 1} onClick={() => setSelectedBoughtYear(years[index + 1])}><Icon name="chevron-right" size={20} /></button></div>
-      <p>{current.count}件・{fmtPrice(current.totalPrice)}{current.missingPrices > 0 && `・値段なし ${current.missingPrices}件`}</p>
-      <h3>分類ごとの額</h3><ul>{current.categoryTotals.map(([category, amount]) => <li key={category}>{category} {fmtPrice(amount)}</li>)}</ul>
-      <h3>満足度ごとの件数</h3><div className="bought-satisfaction">{sats.map((sat) => { const count = current.satisfactionCounts.get(sat) ?? 0; return <div className="bought-satisfaction-row" key={sat}><span>{satLabels[sat]}</span><div className="bought-satisfaction-track"><i style={{ width: `${current.count ? count / current.count * 100 : 0}%` }} /></div><span>{count}件</span></div>; })}</div>
-      <h3>候補に入れてから買うまで</h3><p>中央値 {current.medianDays === null ? "—" : `${current.medianDays}日`}・最長 {current.longest ? `${current.longest.title} ${current.longest.days}日` : "—"}</p>
-
-    </section></div>;
-    return <div className="screen-body">
-      {current && year !== undefined && <button type="button" className="card bought-year-entry" onClick={() => setBoughtYearOpen(true)}><span>{year}年に買ったもの</span><span>{current.count}件・{fmtPrice(current.totalPrice)}</span><Icon name="chevron-right" size={18} /></button>}
-      <div className="filters">
-        <label className="search-box"><Icon name="search" size={18} /><input value={boughtFilters.keyword} onChange={(e) => setBoughtFilters({ ...boughtFilters, keyword: e.target.value })} placeholder="検索" aria-label="買ったものを検索" /></label>
-      </div>
-      {/* 満足度の絞り込みは、標準の選択欄をやめて押して選ぶチップに（v0.6.2） */}
-      <div className="filter-chips" role="group" aria-label="満足度で絞り込む">
-        {["すべて", ...sats.map(String)].map((v) => (
-          <button key={v} type="button" className={boughtFilters.satisfaction === v ? "on" : ""} aria-pressed={boughtFilters.satisfaction === v} onClick={() => setBoughtFilters({ ...boughtFilters, satisfaction: v })}>
-            {v === "すべて" ? "すべて" : satLabels[Number(v) as Satisfaction]}
-          </button>
-        ))}
-      </div>
-      {boughtThemes.length > 0
-        ? <div className="card list-rows">{boughtThemes.map(renderBoughtRow)}</div>
-        : <p className="empty">買ったテーマはまだありません。</p>}
-    </div>;
-  };
-
   const importCandidateCount = importPreview ? importPreview.candidateAdds.reduce((n, g) => n + g.candidates.length, 0) + importPreview.newThemes.reduce((n, t) => n + t.candidates.length, 0) : 0;
+
+  const renderImportPreview = (recovery: boolean) => importPreview && (
+    <div className={recovery ? "recovery-preview" : "card pad import-preview"}>
+      {!recovery && <h3>追加する内容</h3>}
+      {importPreview.valid ? (
+        <>
+          <div className="stat-grid">
+            <span>新しいテーマ {importPreview.newThemes.length}</span>
+            <span>新しい候補 {importCandidateCount}</span>
+            <span>新しい持ち物 {importPreview.newOwned.length}</span>
+            <span>新しい補充 {importPreview.newRefills.length}</span>
+            {importPhotos && <span>入る写真 {importPhotos.size}枚</span>}
+            <span>すでにある分 テーマ{importPreview.duplicateThemeCount}・候補{importPreview.duplicateCandidateCount}・持ち物{importPreview.duplicateOwnedCount}・補充{importPreview.duplicateRefillCount}</span>
+          </div>
+          {importPreview.warnings.map((x) => <p className="warning-text" key={x}>{x}</p>)}
+          <button className="btn primary" type="button" onClick={applyImport}>{recovery ? "このバックアップから戻す" : "新しい分だけ追加する"}</button>
+        </>
+      ) : importPreview.errors.map((x) => <p className="danger-text" key={x}>{x}</p>)}
+    </div>
+  );
 
   const renderSettingsView = () => (
     <div className="screen-body">
@@ -944,12 +1104,17 @@ function App() {
           </button>
           <button className="row-btn" type="button" onClick={exportWithPhotos} disabled={photoBackupBusy}>
             <Icon name="download" />
-            <span className="row-main"><span className="row-title">{photoBackupBusy ? "写真をまとめています…" : "写真つきバックアップを保存"}</span><span className="row-sub">データと候補の写真を1つのファイルに保存します</span></span>
+            <span className="row-main"><span className="row-title">{photoBackupBusy ? "写真をまとめています…" : "写真つきバックアップを保存"}</span><span className="row-sub">データと候補・持ち物の写真を1つのファイルに保存します</span></span>
           </button>
           <label className="row-btn">
             <Icon name="upload" />
             <span className="row-main"><span className="row-title">写真つきバックアップから戻す</span><span className="row-sub">確認のあと、いまのデータと写真を入れ替えます</span></span>
             <input type="file" accept="application/zip,.zip" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; choosePhotoBackup(file); }} />
+          </label>
+          <label className="row-btn">
+            <Icon name="upload" />
+            <span className="row-main"><span className="row-title">写真つきバックアップから追加</span><span className="row-sub">いまのデータと写真は消さず、新しい分だけ写真ごと足します</span></span>
+            <input type="file" accept="application/zip,.zip" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; choosePhotoBackupForAdd(file); }} />
           </label>
           <label className="row-btn">
             <Icon name="upload" />
@@ -961,23 +1126,7 @@ function App() {
             <span className="row-main"><span className="row-title">全記録をテキストで書き出す</span><span className="row-sub">読み返す・AIに渡す用。写真は含まれません</span></span>
           </button>
         </div>
-        {importPreview && (
-          <div className="card pad import-preview">
-            <h3>追加する内容</h3>
-            {importPreview.valid ? (
-              <>
-                <div className="stat-grid">
-                  <span>新しいテーマ {importPreview.newThemes.length}</span>
-                  <span>新しい候補 {importCandidateCount}</span>
-                  <span>新しい補充 {importPreview.newRefills.length}</span>
-                  <span>すでにある分 テーマ{importPreview.duplicateThemeCount}・候補{importPreview.duplicateCandidateCount}・補充{importPreview.duplicateRefillCount}</span>
-                </div>
-                {importPreview.warnings.map((x) => <p className="warning-text" key={x}>{x}</p>)}
-                <button className="btn primary" type="button" onClick={applyImport}>新しい分だけ追加する</button>
-              </>
-            ) : importPreview.errors.map((x) => <p className="danger-text" key={x}>{x}</p>)}
-          </div>
-        )}
+        {renderImportPreview(false)}
         {importMessage && <p className="status-line" role="status">{importMessage}</p>}
       </section>
       <section className="list-section">
@@ -985,13 +1134,20 @@ function App() {
         <details className="card details">
           <summary>このアプリについて<Icon name="chevron-down" /></summary>
           <div className="details-body info">
+            <p>{APP_NAME}は、手持ちの服・家具などと、新しく欲しい物を照らし合わせるための、買い物のときに開くリストです。</p>
+            <ul>
+              <li>ほしいもの：候補を店ごとに、値段と写真つきで並べます。</li>
+              <li>持ち物：写真・種類・色で手持ちを見られます。家具・家電は大きさも記録できます。</li>
+              <li>補充：日用品などのくり返しの買い物を、決めた間隔でまた出します。</li>
+              <li>集計：年ごとに買ったもの、種類ごとの手持ち、満足度、手放した物を見られます。</li>
+            </ul>
             <ul>
               <li>アクセス数を数えるため、Cloudflare Web Analytics を使っています。Cookieは使わず、入力したデータは送りません。</li>
               <li>データと写真はこのブラウザの中に保存されます。PCとスマホで自動同期はされません。</li>
               <li>ブラウザのサイトデータを削除すると、データも写真も消えます。「写真つきバックアップを保存」で定期的に控えを取ってください。</li>
               <li>機種変更で写真も移したいときは、写真つきバックアップから戻してください。</li>
               <li>バックアップや書き出したファイルには個人的な内容が含まれるため、人に見える場所に置かないでください。</li>
-              <li>以前の版で保存したバックアップも読み込めます。</li>
+              <li>以前の版（買いものリスト）で保存したバックアップも読み込めます。</li>
               <li>アプリの版：{APP_VERSION}</li>
             </ul>
           </div>
@@ -1002,8 +1158,9 @@ function App() {
 
   const nav: { id: ActiveView; label: string; icon: IconName }[] = [
     { id: "search", label: "ほしいもの", icon: "shopping-bag" },
+    { id: "owned", label: "持ち物", icon: "package" },
     { id: "refill", label: "補充", icon: "rotate-ccw" },
-    { id: "bought", label: "買った", icon: "circle-check" },
+    { id: "summary", label: "集計", icon: "chart" },
   ];
   const closeDialog = () => setDialog(null);
 
@@ -1024,29 +1181,26 @@ function App() {
           <input type="file" accept="application/zip,.zip" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; choosePhotoBackup(file); }} />
         </label>
         {importMessage && <p className="status-line" role="status">{importMessage}</p>}
-        {importPreview && (
-          <div className="recovery-preview">
-            {importPreview.valid ? (
-              <>
-                <p>戻す内容：テーマ {importPreview.newThemes.length}件・候補 {importCandidateCount}件・補充 {importPreview.newRefills.length}件</p>
-                {importPreview.warnings.map((x) => <p className="warning-text" key={x}>{x}</p>)}
-                <button className="btn primary" type="button" onClick={applyImport}>このバックアップから戻す</button>
-              </>
-            ) : importPreview.errors.map((x) => <p className="danger-text" key={x}>{x}</p>)}
-          </div>
-        )}
+        {renderImportPreview(true)}
         <button className="btn" type="button" onClick={startWithEmptyData}>このまま新しく始める</button>
       </section>
     </div>
   );
 
+  const ownedMenuItems = (item: OwnedItem) => [
+    ...(item.status === "持ってる" ? [{ label: "手放した", icon: "package" as IconName, onSelect: () => setReleaseId(item.id) }] : []),
+    ...(item.status === "余り" ? [{ label: "使い切った", icon: "circle-check" as IconName, onSelect: () => useUpLeftover(item) }] : []),
+    ...(item.status === "手放した" ? [{ label: "持ってるに戻す", icon: "rotate-ccw" as IconName, onSelect: () => backToOwned(item) }] : []),
+    { label: "削除", icon: "trash" as IconName, danger: true, onSelect: () => deleteOwned(item) },
+  ];
+  const overlayStrip = overlayPhoto?.category && overlayPhoto.kind ? { category: overlayPhoto.category, kind: overlayPhoto.kind } : null;
+
   return (
     <div className="app-shell">
       <header className="app-bar">
-        {activeView === "bought" && boughtYearOpen && !saveBlocked && <button type="button" className="icon-btn" aria-label="買ったものへ戻る" onClick={() => setBoughtYearOpen(false)}><Icon name="chevron-left" size={20} /></button>}
         {activeView === "settings" && !saveBlocked && <button type="button" className="icon-btn" aria-label="戻る" onClick={() => setActiveView(backView)}><Icon name="chevron-left" size={20} /></button>}
-        <h1 className="app-bar-title">{saveBlocked ? "データの復旧" : activeView === "settings" ? "設定" : activeView === "bought" && boughtYearOpen ? `${selectedBoughtYear ?? purchaseYears(themes).slice(-1)[0]}年に買ったもの` : nav.find((n) => n.id === activeView)?.label}</h1>
-        {activeView !== "settings" && !saveBlocked && !(activeView === "bought" && boughtYearOpen) && <button type="button" className="icon-btn app-bar-end" aria-label="設定" onClick={() => { setBackView(activeView); setActiveView("settings"); }}><Icon name="settings" size={20} /></button>}
+        <h1 className="app-bar-title">{saveBlocked ? "データの復旧" : activeView === "settings" ? "設定" : nav.find((n) => n.id === activeView)?.label}</h1>
+        {activeView !== "settings" && !saveBlocked && <button type="button" className="icon-btn app-bar-end" aria-label="設定" onClick={() => { setBackView(activeView); setActiveView("settings"); }}><Icon name="settings" size={20} /></button>}
       </header>
       <main>
         <div className="screen" key={activeView}>
@@ -1054,8 +1208,9 @@ function App() {
             <>
               {storageError && <div className="save-error" role="alert">{storageError}</div>}
               {activeView === "search" && renderSearchView()}
+              {activeView === "owned" && <OwnedView items={ownedItems} filter={ownedFilter} setFilter={setOwnedFilter} onOpen={openOwnedDetail} onAdd={startAddOwned} />}
               {activeView === "refill" && renderRefillView()}
-              {activeView === "bought" && renderBoughtView()}
+              {activeView === "summary" && <SummaryView items={ownedItems} themes={themes} onOpenKind={(category, kind) => openOwned({ category, kind })} onOpenItem={openOwnedDetail} />}
               {activeView === "settings" && renderSettingsView()}
             </>
           )}
@@ -1063,12 +1218,57 @@ function App() {
       </main>
       {editingTheme && <Modal title="テーマを編集" onClose={() => setEditingThemeId("")}>{renderThemeEditForm(editingTheme)}</Modal>}
       {candidateFormTheme && <Modal title={editingCandidateId ? "候補を編集" : `候補を追加：${candidateFormTheme.title}`} onClose={closeCandidateForm}>{renderCandidateForm(candidateFormTheme)}</Modal>}
-      {purchaseTheme && <Modal title={purchaseTheme.status === "買った" ? "購入記録を編集" : `買った：${purchaseTheme.title}`} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
+      {purchaseTheme && <Modal title={`買った：${purchaseTheme.title}`} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
       {editingRefill && <Modal title="補充を編集" onClose={() => setEditingRefillId("")}>{renderRefillEditForm(editingRefill)}</Modal>}
+      {ownedDetail && !ownedForm && !releaseItem && (
+        <Modal
+          title={ownedDetail.name}
+          onClose={() => setOwnedDetailId("")}
+          actions={<>
+            <IconButton icon="pencil" label={`「${ownedDetail.name}」を編集`} onClick={() => setOwnedForm({ item: ownedDetail, isNew: false })} />
+            <OverflowMenu label={`「${ownedDetail.name}」の操作`} items={ownedMenuItems(ownedDetail)} />
+          </>}
+        >
+          <OwnedDetail
+            item={ownedDetail}
+            themeTitle={ownedDetail.themeId ? themes.find((t) => t.id === ownedDetail.themeId)?.title ?? null : null}
+            refillName={ownedDetail.refillId ? (() => { const r = refillItems.find((x) => x.id === ownedDetail.refillId); return r ? refillName(r) : null; })() : null}
+            onAddSatisfaction={() => setOwnedForm({ item: ownedDetail, isNew: false, focusBuy: true })}
+          />
+        </Modal>
+      )}
+      {ownedForm && (
+        <Modal title={ownedForm.isNew ? "持ち物を足す" : "持ち物を編集"} onClose={() => setOwnedForm(null)}>
+          <OwnedForm
+            initial={ownedForm.item}
+            focusBuy={ownedForm.focusBuy}
+            allItems={ownedItems}
+            refillItems={refillItems}
+            onSave={saveOwned}
+            onCancel={() => setOwnedForm(null)}
+            onDelete={ownedForm.isNew ? undefined : () => deleteOwned(ownedForm.item)}
+          />
+        </Modal>
+      )}
+      {releaseItem && (
+        <Modal title={`手放した：${releaseItem.name}`} onClose={() => setReleaseId("")}>
+          <ReleaseForm onSubmit={(date, reason) => releaseOwned(releaseItem, date, reason)} onCancel={() => setReleaseId("")} />
+        </Modal>
+      )}
+      {leftoverAsk && (
+        <Modal title="余りの種類" onClose={() => setLeftoverAsk(null)}>
+          <LeftoverKindForm productName={leftoverAsk.productName} onPick={addLeftover} />
+        </Modal>
+      )}
       {overlayPhoto && (
-        <div className="photo-overlay" onClick={() => setOverlayPhoto(null)}>
+        <div className={overlayStrip ? "photo-overlay with-strip" : "photo-overlay"} onClick={() => setOverlayPhoto(null)}>
           <PhotoThumb photoId={overlayPhoto.photoId} className="photo-full" />
           <span className="overlay-label">{overlayPhoto.label}</span>
+          {overlayStrip && (
+            <div className="overlay-strip">
+              <KindStrip dark category={overlayStrip.category} kind={overlayStrip.kind} items={sameKindOwned(ownedItems, overlayStrip.category, overlayStrip.kind)} onOpen={openOwnedDetail} onShowAll={(category, kind) => openOwned({ category, kind })} />
+            </div>
+          )}
           <button className="overlay-close" type="button" aria-label="閉じる"><Icon name="x" size={22} /></button>
         </div>
       )}
@@ -1080,7 +1280,7 @@ function App() {
             <div className="action-row dialog-actions">
               {dialog.onConfirm ? (
                 <>
-                  <button className="btn" type="button" onClick={closeDialog}>キャンセル</button>
+                  <button className="btn" type="button" onClick={closeDialog}>{dialog.cancelLabel ?? "キャンセル"}</button>
                   <button className={dialog.danger ? "btn danger" : "btn primary"} type="button" onClick={() => { const run = dialog.onConfirm!; closeDialog(); run(); }}>{dialog.confirmLabel}</button>
                 </>
               ) : <button className="btn primary" type="button" onClick={closeDialog}>閉じる</button>}
@@ -1091,13 +1291,13 @@ function App() {
       {toast && (
         <div className="toast" role="status">
           <span className="toast-text">{toast.text}</span>
-          {toast.undo && <button type="button" className="toast-btn" onClick={() => { const undo = toast.undo!; setToast(null); undo(); }}>取り消す</button>}
-          <button type="button" className="toast-btn close" aria-label="閉じる" onClick={() => setToast(null)}><Icon name="x" size={16} /></button>
+          {toast.undo && <button type="button" className="toast-btn" onClick={undoToast}>取り消す</button>}
+          <button type="button" className="toast-btn close" aria-label="閉じる" onClick={() => showToast(null)}><Icon name="x" size={16} /></button>
         </div>
       )}
       {!saveBlocked && activeView !== "settings" && <nav className="bottom-tabs" aria-label="画面切り替え">
         {nav.map(({ id, label, icon }) => (
-          <button key={id} type="button" className={activeView === id ? "tab active" : "tab"} aria-current={activeView === id ? "page" : undefined} onClick={() => { setActiveView(id); setEditingThemeId(""); closeCandidateForm(); setPurchaseThemeId(""); setEditingRefillId(""); }}>
+          <button key={id} type="button" className={activeView === id ? "tab active" : "tab"} aria-current={activeView === id ? "page" : undefined} onClick={() => { setActiveView(id); setEditingThemeId(""); closeCandidateForm(); setPurchaseThemeId(""); setEditingRefillId(""); setOwnedDetailId(""); setOwnedForm(null); }}>
             <span className="tab-icon"><Icon name={icon} size={22} /></span>
             <span>{label}</span>
           </button>
