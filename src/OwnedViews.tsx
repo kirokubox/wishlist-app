@@ -1,8 +1,8 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { COLORS, KINDS, KIND_EXAMPLES, RELEASE_REASONS, categories, dateLabel, dateShort, fmtPrice, parseDecimalInput, satLabels, sats, showsModel, showsSize, today } from "./helpers";
 import { Icon } from "./Icon";
-import { YenInput } from "./ui";
-import { groupByKind, matchesOwned, sizeText, usedTags } from "./ownedLogic";
+import { UnitInput, YenInput } from "./ui";
+import { groupByKind, matchesOwned, sizeText, tileLabel, usedTags } from "./ownedLogic";
 import { compressImage, photoErrorMessage } from "./photoStore";
 import { PhotoThumb } from "./PhotoThumb";
 import type { Category, ItemColor, OwnedItem, OwnedStatus, RefillItem, ReleaseReason, Satisfaction } from "./types";
@@ -52,8 +52,8 @@ function OwnedTile({ item, onOpen }: { item: OwnedItem; onOpen: (item: OwnedItem
     <button type="button" className="owned-tile" onClick={() => onOpen(item)} aria-label={item.name}>
       {item.photoId
         ? <PhotoThumb photoId={item.photoId} className="owned-tile-img" />
-        : <span className="owned-tile-name">{item.name}</span>}
-      {item.photoId && <span className="owned-tile-caption">{item.name}</span>}
+        : <span className="owned-tile-name">{tileLabel(item.name)}</span>}
+      {item.photoId && <span className="owned-tile-caption">{tileLabel(item.name)}</span>}
     </button>
   );
 }
@@ -79,7 +79,7 @@ export function KindStrip({ category, kind, items, onOpen, onShowAll, dark = fal
           <div className="kind-strip-row">
             {items.map((item) => (
               <button key={item.id} type="button" className="kind-strip-item" onClick={() => onOpen(item)} aria-label={item.name}>
-                {item.photoId ? <PhotoThumb photoId={item.photoId} className="kind-strip-img" /> : <span className="kind-strip-name">{item.name}</span>}
+                {item.photoId ? <PhotoThumb photoId={item.photoId} className="kind-strip-img" /> : <span className="kind-strip-name">{tileLabel(item.name, 10)}</span>}
               </button>
             ))}
           </div>
@@ -181,6 +181,7 @@ export function OwnedDetail({ item, themeTitle, refillName, onAddSatisfaction }:
 }) {
   return (
     <div className="owned-detail">
+      <h3 className="owned-detail-name">{item.name}</h3>
       {item.photoId && <PhotoThumb photoId={item.photoId} className="owned-detail-img" />}
       <p className="owned-detail-meta">
         {[item.category, item.kind].filter(Boolean).join("・")}
@@ -252,13 +253,13 @@ const toNum = (v: string) => {
 };
 
 /** 持ち物の入力（新規・編集） */
-export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, onDelete, focusBuy = false }: {
+export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, onDirtyChange, focusBuy = false }: {
   initial: OwnedItem;
   focusBuy?: boolean;
   allItems: OwnedItem[];
   refillItems: RefillItem[];
   onSave: (r: OwnedDraftResult) => Promise<void> | void;
-  onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
   onDelete?: () => void;
 }) {
   const [d, setD] = useState<OwnedItem>(initial);
@@ -270,6 +271,10 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const dirty = JSON.stringify(d) !== JSON.stringify(initial) || price !== numText(initial.price)
+    || JSON.stringify(size) !== JSON.stringify({ width: numText(initial.size.width), depth: numText(initial.size.depth), height: numText(initial.size.height) })
+    || tagDraft !== "" || photo.blob !== null || photo.removed || busy;
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   const session = useRef(0);
   useEffect(() => () => { session.current += 1; if (photo.url) URL.revokeObjectURL(photo.url); }, [photo.url]);
   const set = (patch: Partial<OwnedItem>) => setD((cur) => ({ ...cur, ...patch }));
@@ -369,7 +374,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
       <details className="form-details" open={buyOpen} onToggle={(e) => setBuyOpen(e.currentTarget.open)}>
         <summary>買ったときのこと<Icon name="chevron-down" size={18} /></summary>
         <div className="modal-form">
-          <div className="grid-2">
+          <div className="grid-2 date-amount">
             <label>買った日<input type="date" value={d.purchasedDate} onChange={(e) => set({ purchasedDate: e.target.value })} /></label>
             <label>価格<YenInput value={price} onChange={setPrice} /></label>
           </div>
@@ -391,9 +396,9 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
         <div>
           <span className="field-title">大きさ（cm・どれも任意）</span>
           <div className="grid-3">
-            <label>幅<input type="text" inputMode="decimal" value={size.width} onChange={(e) => setSize({ ...size, width: parseDecimalInput(e.target.value) })} /></label>
-            <label>奥行<input type="text" inputMode="decimal" value={size.depth} onChange={(e) => setSize({ ...size, depth: parseDecimalInput(e.target.value) })} /></label>
-            <label>高さ<input type="text" inputMode="decimal" value={size.height} onChange={(e) => setSize({ ...size, height: parseDecimalInput(e.target.value) })} /></label>
+            <label>幅<UnitInput decimal unit="cm" value={size.width} onChange={(v) => setSize({ ...size, width: parseDecimalInput(v) })} /></label>
+            <label>奥行<UnitInput decimal unit="cm" value={size.depth} onChange={(v) => setSize({ ...size, depth: parseDecimalInput(v) })} /></label>
+            <label>高さ<UnitInput decimal unit="cm" value={size.height} onChange={(v) => setSize({ ...size, height: parseDecimalInput(v) })} /></label>
           </div>
         </div>
       )}
@@ -401,7 +406,6 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onCancel, on
       {error && <p className="danger-text">{error}</p>}
       <div className="action-row form-actions">
         <button className="btn primary" type="submit" disabled={saving || busy || !d.name.trim()}>{saving ? "保存中…" : busy ? "写真を処理中…" : "保存する"}</button>
-        <button className="btn" type="button" onClick={onCancel}>キャンセル</button>
       </div>
       {onDelete && <div className="action-row sub-actions"><button type="button" className="text-btn danger" onClick={onDelete}><Icon name="trash" size={18} />削除</button></div>}
     </form>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
-import { formatYenInput, parseYenInput } from "./helpers";
+import { formatYenInput, parseIntInput, parseYenInput } from "./helpers";
 
 // ---------- 共通の小さな部品（アイコンだけのボタン・「…」メニュー） ----------
 
@@ -58,6 +58,15 @@ export function YenInput({ value, onChange, ariaLabel }: { value: string; onChan
     <span className="yen-input">
       <input type="text" inputMode="numeric" value={formatYenInput(value)} onChange={(e) => onChange(parseYenInput(e.target.value))} aria-label={ariaLabel} />
       <span className="yen-unit">円</span>
+    </span>
+  );
+}
+
+export function UnitInput({ value, onChange, unit, decimal = false }: { value: string; onChange: (v: string) => void; unit: string; decimal?: boolean }) {
+  return (
+    <span className="yen-input">
+      <input type="text" inputMode={decimal ? "decimal" : "numeric"} value={value} onChange={(e) => onChange(decimal ? e.target.value : parseIntInput(e.target.value))} />
+      <span className="yen-unit">{unit}</span>
     </span>
   );
 }

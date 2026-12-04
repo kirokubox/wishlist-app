@@ -1,6 +1,16 @@
 import { kindOrder, photoIdList, sats } from "./helpers.js";
 import type { Category, OwnedItem, ReleaseReason, RefillItem, Satisfaction, WishlistData } from "./types.js";
 
+export function purchasePriceAfterCandidateChange(prev: { price: string; priceAuto: boolean }, candidate: { price: number | null } | null) {
+  if (!prev.priceAuto && prev.price !== "") return prev;
+  return { price: candidate?.price == null ? "" : String(candidate.price), priceAuto: candidate?.price != null };
+}
+
+export function tileLabel(name: string, max = 16): string {
+  const chars = Array.from(name);
+  return chars.length <= max ? name : `${chars.slice(0, max - 6).join("")}…${chars.slice(-5).join("")}`;
+}
+
 // ---------- 持ち物まわりの純粋ロジック（v1.0.0） ----------
 
 /** 候補と持ち物から参照されている写真ID（重複なし） */

@@ -1,6 +1,6 @@
 import { DATA_KEY, DATA_VERSION, PRE_V5_BACKUP_PREFIX, formatYenInput, parseDecimalInput, parseIntInput, parseYenInput, today } from "../src/helpers.js";
 import { applyImportPreview, buildDataPreview, buildImportPreview, photoIdsToAdd } from "../src/importPreview.js";
-import { detachRefill, groupByKind, hasLeftover, leftoverFrom, ownedKindCounts, releasedByReason, sameKindOwned, satisfactionTrend, shouldAskLeftover, sizeText, unreferencedPhotoIds } from "../src/ownedLogic.js";
+import { detachRefill, groupByKind, hasLeftover, leftoverFrom, ownedKindCounts, purchasePriceAfterCandidateChange, releasedByReason, sameKindOwned, satisfactionTrend, shouldAskLeftover, sizeText, tileLabel, unreferencedPhotoIds } from "../src/ownedLogic.js";
 import { loadData, normalizeOwnedItem, parseStoredData, splitRefillName } from "../src/storage.js";
 import type { OwnedItem, WishlistData, WishlistTheme } from "../src/types.js";
 
@@ -11,6 +11,15 @@ function equal(actual: unknown, expected: unknown, name: string) {
 }
 
 // ---------- 補充の名前の分け方 ----------
+equal(purchasePriceAfterCandidateChange({ price: "8000", priceAuto: true }, { price: 9500 }), { price: "9500", priceAuto: true }, "候補を変えると自動入力の価格が変わる");
+equal(purchasePriceAfterCandidateChange({ price: "8100", priceAuto: false }, { price: 9500 }), { price: "8100", priceAuto: false }, "手入力の価格は上書きしない");
+equal(purchasePriceAfterCandidateChange({ price: "8000", priceAuto: true }, { price: null }), { price: "", priceAuto: false }, "値段なしの候補で自動入力を消す");
+equal(purchasePriceAfterCandidateChange({ price: "8000", priceAuto: true }, null), { price: "", priceAuto: false }, "候補以外なら自動入力を消す");
+equal(purchasePriceAfterCandidateChange({ price: "", priceAuto: false }, { price: 1200 }), { price: "1200", priceAuto: true }, "空欄なら候補の価格を入れる");
+equal(tileLabel("架空の帽子"), "架空の帽子", "短い名前はそのまま");
+equal(tileLabel("架空ブランド ウールカーディガン ベージュM"), "架空ブランド ウール…ベージュM", "長い名前は末尾を残す");
+equal(["ベージュM", "グレーL", "紺M"].map((v) => tileLabel(`架空ブランド ウールカーディガン ${v}`)), ["架空ブランド ウール…ベージュM", "架空ブランド ウール… グレーL", "架空ブランド ウール…ガン 紺M"], "色違いを見分けられる");
+equal(tileLabel("架空🌟ブランドの長い商品名グレーL", 10).endsWith("グレーL"), true, "絵文字を壊さず末尾を残す");
 equal(splitRefillName("シャンプー：テスト商品A"), { purpose: "シャンプー", productName: "テスト商品A" }, "「：」で用途と商品名に分ける");
 equal(splitRefillName("歯ブラシ：商品名未確認"), { purpose: "歯ブラシ", productName: "" }, "商品名未確認は空にする");
 equal(splitRefillName("洗剤"), { purpose: "洗剤", productName: "" }, "「：」が無ければ用途だけ");

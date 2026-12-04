@@ -9,7 +9,7 @@ import { createMarkdown } from "./markdownExport";
 import { Modal } from "./Modal";
 import { ChipRow, KindPicker, KindStrip, LeftoverKindForm, OwnedDetail, OwnedForm, OwnedView, ReleaseForm, defaultOwnedFilter } from "./OwnedViews";
 import type { OwnedDraftResult, OwnedFilter } from "./OwnedViews";
-import { detachRefill, hasLeftover, leftoverFrom, sameKindOwned, shouldAskLeftover, unreferencedPhotoIds } from "./ownedLogic";
+import { detachRefill, hasLeftover, leftoverFrom, purchasePriceAfterCandidateChange, sameKindOwned, shouldAskLeftover, unreferencedPhotoIds } from "./ownedLogic";
 import { buildPhotoBackup, readPhotoBackup, readPhotoBackupForAdd } from "./photoBackup";
 import type { MissingPhotos } from "./photoBackup";
 import { addPhotos, compressImage, deletePhoto, photoErrorMessage, putPhoto, replacePhotos } from "./photoStore";
@@ -17,7 +17,7 @@ import { PhotoThumb } from "./PhotoThumb";
 import { latestPriceChange, sortPriceHistory } from "./priceHistory";
 import { loadData, ownedFromTheme, splitRefillName } from "./storage";
 import { SummaryView } from "./SummaryView";
-import { IconButton, OverflowMenu, YenInput } from "./ui";
+import { IconButton, OverflowMenu, UnitInput, YenInput } from "./ui";
 import { refillIntervalLabel } from "./yearlySummary";
 import type { ActiveView, Category, OwnedItem, PhotoSlot, RefillItem, Satisfaction, WishlistCandidate, WishlistData, WishlistTheme } from "./types";
 
@@ -50,7 +50,7 @@ const emptySlotDrafts = (): Record<PhotoSlot, SlotDraft> => ({
   overall: { blob: null, previewUrl: null, removed: false },
   fitting: { blob: null, previewUrl: null, removed: false },
 });
-const emptyPurchaseDraft = () => ({ name: "", candidateId: "", date: today(), price: "", satisfaction: "", note: "", endTheme: false });
+const emptyPurchaseDraft = () => ({ name: "", candidateId: "", date: today(), price: "", priceAuto: false, satisfaction: "", note: "", endTheme: false });
 const missingPhotosText = ({ photoCount, candidates }: MissingPhotos) => {
   if (photoCount === 0) return "";
   const names = candidates.map(({ themeTitle, candidateName, photoCount: count }) => `${themeTitle}（${candidateName}）${count}枚`).join("、");
@@ -116,6 +116,7 @@ function App() {
   const [ownedFilter, setOwnedFilter] = useState<OwnedFilter>(defaultOwnedFilter);
   const [ownedDetailId, setOwnedDetailId] = useState("");
   const [ownedForm, setOwnedForm] = useState<{ item: OwnedItem; isNew: boolean; focusBuy?: boolean } | null>(null);
+  const [ownedDirty, setOwnedDirty] = useState(false);
   const [releaseId, setReleaseId] = useState("");
   const [leftoverAsk, setLeftoverAsk] = useState<{ refillId: string; productName: string } | null>(null);
   const [editingThemeId, setEditingThemeId] = useState("");
@@ -142,6 +143,7 @@ function App() {
   const [importMessage, setImportMessage] = useState("");
   const [photoBackupBusy, setPhotoBackupBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  const confirmDiscard = (close: () => void) => setDialog({ message: "入力した内容は保存されていません。閉じますか？", confirmLabel: "閉じる", cancelLabel: "戻る", onConfirm: close });
   const [toast, setToastState] = useState<ToastState | null>(null);
   const toastRef = useRef<ToastState | null>(null);
   const [dismissedHints, setDismissedHints] = useState<string[]>(loadDismissedHints);
@@ -443,7 +445,8 @@ function App() {
   const startPurchase = (theme: WishlistTheme) => {
     setPurchaseThemeId(theme.id);
     // 発売予定のテーマ（1個買えば終わる物）は「終える」を最初からオン
-    setPurchaseDraft({ ...emptyPurchaseDraft(), name: theme.title, candidateId: theme.candidates[0]?.id ?? "", endTheme: Boolean(theme.releaseDate) });
+    const first = theme.candidates[0];
+    setPurchaseDraft({ ...emptyPurchaseDraft(), name: theme.title, candidateId: first?.id ?? "", ...purchasePriceAfterCandidateChange({ price: "", priceAuto: false }, first ?? null), endTheme: Boolean(theme.releaseDate) });
     setEditingThemeId("");
     closeCandidateForm();
   };
@@ -757,6 +760,18 @@ function App() {
   const editingRefill = editingRefillId ? refillItems.find((r) => r.id === editingRefillId) : undefined;
   const ownedDetail = ownedDetailId ? ownedItems.find((o) => o.id === ownedDetailId) : undefined;
   const releaseItem = releaseId ? ownedItems.find((o) => o.id === releaseId) : undefined;
+  const themeDirty = Boolean(editingTheme && JSON.stringify(themeDraft) !== JSON.stringify({ title: editingTheme.title, category: editingTheme.category, kind: editingTheme.kind, releaseDate: editingTheme.releaseDate, reason: editingTheme.reason, memo: editingTheme.memo }));
+  const editingCandidate = candidateFormTheme?.candidates.find((c) => c.id === editingCandidateId);
+  const candidateInitial = editingCandidate ? { shop: editingCandidate.shop, price: editingCandidate.price === null ? "" : String(editingCandidate.price), memo: editingCandidate.memo } : emptyCandidateDraft;
+  const candidateDirty = Boolean(candidateFormTheme && (JSON.stringify(candidateDraft) !== JSON.stringify(candidateInitial)
+    || slotBusyCount > 0 || photoSlots.some(({ key }) => slotDrafts[key].blob !== null || slotDrafts[key].removed)
+    || (priceRecordOpen && (priceRecordDraft.price !== "" || priceRecordDraft.date !== today()))));
+  const purchaseInitialPrice = purchaseTheme?.candidates[0]?.price;
+  const purchaseDirty = Boolean(purchaseTheme && (purchaseDraft.name !== purchaseTheme.title
+    || purchaseDraft.candidateId !== (purchaseTheme.candidates[0]?.id ?? "")
+    || purchaseDraft.date !== today() || purchaseDraft.price !== (purchaseInitialPrice == null ? "" : String(purchaseInitialPrice))
+    || purchaseDraft.satisfaction !== "" || purchaseDraft.note !== "" || purchaseDraft.endTheme !== Boolean(purchaseTheme.releaseDate)));
+  const refillDirty = Boolean(editingRefill && (refillDraft.purpose !== editingRefill.purpose || refillDraft.productName !== editingRefill.productName || refillDraft.intervalMonths !== String(editingRefill.intervalMonths)));
 
   // ----- 初回だけ見せる説明 -----
 
@@ -782,7 +797,6 @@ function App() {
       <label>メモ<textarea value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
       <div className="action-row form-actions">
         <button className="btn primary" type="submit">保存する</button>
-        <button className="btn" type="button" onClick={() => setEditingThemeId("")}>キャンセル</button>
       </div>
       <div className="action-row sub-actions">
         {theme.status === "未購入"
@@ -797,6 +811,7 @@ function App() {
     const editing = editingCandidateId ? theme.candidates.find((c) => c.id === editingCandidateId) : undefined;
     return (
       <form className="modal-form" onSubmit={(e) => submitCandidate(theme, e)}>
+        <p className="meta form-context">{theme.title}</p>
         <div>
           <span className="field-title">写真（任意）</span>
           <div className="slot-row">
@@ -834,8 +849,10 @@ function App() {
             </div>
             {priceRecordOpen && (
               <div className="price-record-form">
-                <label>日付<input type="date" value={priceRecordDraft.date} onChange={(e) => setPriceRecordDraft({ ...priceRecordDraft, date: e.target.value })} /></label>
-                <label>金額<YenInput value={priceRecordDraft.price} onChange={(v) => setPriceRecordDraft({ ...priceRecordDraft, price: v })} /></label>
+                <div className="grid-2 date-amount">
+                  <label>日付<input type="date" value={priceRecordDraft.date} onChange={(e) => setPriceRecordDraft({ ...priceRecordDraft, date: e.target.value })} /></label>
+                  <label>金額<YenInput value={priceRecordDraft.price} onChange={(v) => setPriceRecordDraft({ ...priceRecordDraft, price: v })} /></label>
+                </div>
                 <button type="button" className="btn primary small" disabled={!priceRecordDraft.date || priceRecordDraft.price.trim() === ""} onClick={() => addPriceRecord(theme, editing)}>追加</button>
                 <button type="button" className="text-btn" onClick={() => { setPriceRecordOpen(false); setPriceRecordDraft(emptyPriceRecordDraft()); }}>やめる</button>
               </div>
@@ -844,7 +861,7 @@ function App() {
               <ul className="price-history-list">
                 {sortPriceHistory(editing.priceHistory).map((record) => (
                   <li key={record.id}>
-                    <span>{dateLabel(record.date)}</span><b>{fmtPrice(record.price)}</b>
+                    <span className="nowrap">{dateLabel(record.date)}</span><b className="nowrap">{fmtPrice(record.price)}</b>
                     <button type="button" className="icon-btn price-delete" aria-label={`${dateLabel(record.date)}の値段記録を削除`} onClick={() => deletePriceRecord(theme, editing, record.id)}><Icon name="x" size={16} /></button>
                   </li>
                 ))}
@@ -854,7 +871,6 @@ function App() {
         )}
         <div className="action-row form-actions">
           <button className="btn primary" type="submit" disabled={candidateSaving || slotBusyCount > 0}>{candidateSaving ? "保存中…" : slotBusyCount > 0 ? "写真を処理中…" : editing ? "候補を保存" : "候補を追加"}</button>
-          <button className="btn" type="button" onClick={closeCandidateForm}>キャンセル</button>
         </div>
       </form>
     );
@@ -862,16 +878,21 @@ function App() {
 
   const renderPurchaseForm = (theme: WishlistTheme) => (
     <form className="modal-form" onSubmit={(e) => submitPurchase(theme, e)}>
+      <p className="meta form-context">{theme.title}</p>
       <label>持ち物の名前<input value={purchaseDraft.name} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, name: e.target.value })} placeholder={theme.title} /></label>
       {theme.candidates.length > 0 && (
-        <label>買った候補<select value={purchaseDraft.candidateId} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, candidateId: e.target.value })}>
+        <label>買った候補<select value={purchaseDraft.candidateId} onChange={(e) => {
+          const candidateId = e.target.value;
+          const candidate = theme.candidates.find((c) => c.id === candidateId) ?? null;
+          setPurchaseDraft((prev) => ({ ...prev, candidateId, ...purchasePriceAfterCandidateChange(prev, candidate) }));
+        }}>
           <option value="">テーマそのもの（候補以外）</option>
           {theme.candidates.map((c) => <option key={c.id} value={c.id}>{c.shop}{c.price !== null ? `（${fmtPrice(c.price)}）` : ""}</option>)}
         </select></label>
       )}
-      <div className="grid-2">
+      <div className="grid-2 date-amount">
         <label>購入日<input type="date" value={purchaseDraft.date} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, date: e.target.value })} /></label>
-        <label>価格（任意）<YenInput value={purchaseDraft.price} onChange={(v) => setPurchaseDraft({ ...purchaseDraft, price: v })} /></label>
+        <label>価格（任意）<YenInput value={purchaseDraft.price} onChange={(v) => setPurchaseDraft({ ...purchaseDraft, price: v, priceAuto: false })} />{purchaseDraft.priceAuto && <span className="meta">候補の値段を入れています。変えられます</span>}</label>
       </div>
       <label>満足度（任意・あとからでも）<select value={purchaseDraft.satisfaction} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, satisfaction: e.target.value })}>
         <option value="">未記入</option>
@@ -887,7 +908,6 @@ function App() {
       </label>
       <div className="action-row form-actions">
         <button className="btn primary" type="submit"><Icon name="circle-check" size={18} />持ち物に入れる</button>
-        <button className="btn" type="button" onClick={() => setPurchaseThemeId("")}>キャンセル</button>
       </div>
     </form>
   );
@@ -896,10 +916,9 @@ function App() {
     <form className="modal-form" onSubmit={submitRefillEdit}>
       <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
       <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
-      <label>再表示までの月数<input type="text" inputMode="numeric" value={refillDraft.intervalMonths} onChange={(e) => setRefillDraft({ ...refillDraft, intervalMonths: parseIntInput(e.target.value) })} /></label>
+      <label>再表示までの月数<UnitInput unit="ヶ月" value={refillDraft.intervalMonths} onChange={(v) => setRefillDraft({ ...refillDraft, intervalMonths: v })} /></label>
       <div className="action-row form-actions">
         <button className="btn primary" type="submit">保存する</button>
-        <button className="btn" type="button" onClick={() => setEditingRefillId("")}>キャンセル</button>
       </div>
       <div className="action-row sub-actions">
         <button type="button" className="text-btn danger" onClick={() => deleteRefill(item)}><Icon name="trash" size={18} />削除</button>
@@ -933,9 +952,9 @@ function App() {
           <div className="candidate-body">
             <b>{candidate.shop}</b>
             <p className="meta candidate-price-meta">
-              {candidate.price !== null && <span>{fmtPrice(candidate.price)}</span>}
-              {priceChangeText && <span className="price-change">{priceChangeText}</span>}
-              <span>登録 {dateShort(candidate.createdAt)}</span>
+              {candidate.price !== null && <span className="nowrap">{fmtPrice(candidate.price)}</span>}
+              {priceChangeText && <span className="price-change nowrap">{priceChangeText}</span>}
+              <span className="nowrap">登録 {dateShort(candidate.createdAt)}</span>
             </p>
             {candidate.memo && <p className="memo">{candidate.memo}</p>}
           </div>
@@ -956,7 +975,7 @@ function App() {
       <div className="card-head">
         <div className="card-head-main">
           <h3>{theme.status !== "未購入" && <span className="status-pill">{theme.status}</span>}{theme.title}</h3>
-          <p className="meta">{[[theme.category, theme.kind].filter(Boolean).join("・"), releaseDateLabel(theme.releaseDate), `登録 ${dateShort(theme.createdAt)}`].filter(Boolean).join(" · ")}</p>
+          <p className="meta">{[[theme.category, theme.kind].filter(Boolean).join("・"), releaseDateLabel(theme.releaseDate), `登録 ${dateShort(theme.createdAt)}`].filter(Boolean).map((part, i) => <span key={i}>{i > 0 && " · "}<span className="nowrap">{part}</span></span>)}</p>
         </div>
         <IconButton icon="pencil" label={`「${theme.title}」を編集`} onClick={() => startEditTheme(theme)} />
       </div>
@@ -1216,13 +1235,13 @@ function App() {
           )}
         </div>
       </main>
-      {editingTheme && <Modal title="テーマを編集" onClose={() => setEditingThemeId("")}>{renderThemeEditForm(editingTheme)}</Modal>}
-      {candidateFormTheme && <Modal title={editingCandidateId ? "候補を編集" : `候補を追加：${candidateFormTheme.title}`} onClose={closeCandidateForm}>{renderCandidateForm(candidateFormTheme)}</Modal>}
-      {purchaseTheme && <Modal title={`買った：${purchaseTheme.title}`} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
-      {editingRefill && <Modal title="補充を編集" onClose={() => setEditingRefillId("")}>{renderRefillEditForm(editingRefill)}</Modal>}
+      {editingTheme && <Modal title="テーマを編集" dirty={themeDirty} onDirtyClose={() => confirmDiscard(() => setEditingThemeId(""))} onClose={() => setEditingThemeId("")}>{renderThemeEditForm(editingTheme)}</Modal>}
+      {candidateFormTheme && <Modal title={editingCandidateId ? "候補を編集" : "候補を追加"} dirty={candidateDirty} onDirtyClose={() => confirmDiscard(closeCandidateForm)} onClose={closeCandidateForm}>{renderCandidateForm(candidateFormTheme)}</Modal>}
+      {purchaseTheme && <Modal title="買った" dirty={purchaseDirty} onDirtyClose={() => confirmDiscard(() => setPurchaseThemeId(""))} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
+      {editingRefill && <Modal title="補充を編集" dirty={refillDirty} onDirtyClose={() => confirmDiscard(() => setEditingRefillId(""))} onClose={() => setEditingRefillId("")}>{renderRefillEditForm(editingRefill)}</Modal>}
       {ownedDetail && !ownedForm && !releaseItem && (
         <Modal
-          title={ownedDetail.name}
+          title="持ち物"
           onClose={() => setOwnedDetailId("")}
           actions={<>
             <IconButton icon="pencil" label={`「${ownedDetail.name}」を編集`} onClick={() => setOwnedForm({ item: ownedDetail, isNew: false })} />
@@ -1238,20 +1257,22 @@ function App() {
         </Modal>
       )}
       {ownedForm && (
-        <Modal title={ownedForm.isNew ? "持ち物を足す" : "持ち物を編集"} onClose={() => setOwnedForm(null)}>
+        <Modal title={ownedForm.isNew ? "持ち物を足す" : "持ち物を編集"} dirty={ownedDirty} onDirtyClose={() => confirmDiscard(() => { setOwnedForm(null); setOwnedDirty(false); })} onClose={() => { setOwnedForm(null); setOwnedDirty(false); }}>
           <OwnedForm
+            key={ownedForm.item.id}
             initial={ownedForm.item}
             focusBuy={ownedForm.focusBuy}
             allItems={ownedItems}
             refillItems={refillItems}
             onSave={saveOwned}
-            onCancel={() => setOwnedForm(null)}
+            onDirtyChange={setOwnedDirty}
             onDelete={ownedForm.isNew ? undefined : () => deleteOwned(ownedForm.item)}
           />
         </Modal>
       )}
       {releaseItem && (
-        <Modal title={`手放した：${releaseItem.name}`} onClose={() => setReleaseId("")}>
+        <Modal title="手放した" onClose={() => setReleaseId("")}>
+          <p className="meta form-context">{releaseItem.name}</p>
           <ReleaseForm onSubmit={(date, reason) => releaseOwned(releaseItem, date, reason)} onCancel={() => setReleaseId("")} />
         </Modal>
       )}
