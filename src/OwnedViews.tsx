@@ -404,10 +404,10 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
       )}
       <label>メモ<textarea value={d.memo} onChange={(e) => set({ memo: e.target.value })} /></label>
       {error && <p className="danger-text">{error}</p>}
+      {onDelete && <div className="action-row sub-actions"><button type="button" className="text-btn danger" onClick={onDelete}><Icon name="trash" size={18} />削除</button></div>}
       <div className="action-row form-actions">
         <button className="btn primary" type="submit" disabled={saving || busy || !d.name.trim()}>{saving ? "保存中…" : busy ? "写真を処理中…" : "保存する"}</button>
       </div>
-      {onDelete && <div className="action-row sub-actions"><button type="button" className="text-btn danger" onClick={onDelete}><Icon name="trash" size={18} />削除</button></div>}
     </form>
   );
 }

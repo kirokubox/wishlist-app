@@ -795,14 +795,14 @@ function App() {
       <KindPicker key={themeDraft.category} category={themeDraft.category} value={themeDraft.kind} onChange={(kind) => setThemeDraft({ ...themeDraft, kind })} />
       <label>欲しい理由<textarea value={themeDraft.reason} onChange={(e) => setThemeDraft({ ...themeDraft, reason: e.target.value })} placeholder="なぜ欲しいのか。あとで冷静に見返す用" /></label>
       <label>メモ<textarea value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
-      <div className="action-row form-actions">
-        <button className="btn primary" type="submit">保存する</button>
-      </div>
       <div className="action-row sub-actions">
         {theme.status === "未購入"
           ? <button type="button" className="text-btn danger" onClick={() => stopTheme(theme)}>やめたにする</button>
           : <button type="button" className="text-btn" onClick={() => restoreTheme(theme)}><Icon name="rotate-ccw" size={18} />ほしいものに戻す</button>}
         <button type="button" className="text-btn danger" onClick={() => deleteTheme(theme)}><Icon name="trash" size={18} />削除</button>
+      </div>
+      <div className="action-row form-actions">
+        <button className="btn primary" type="submit">保存する</button>
       </div>
     </form>
   );
@@ -917,11 +917,11 @@ function App() {
       <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
       <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
       <label>再表示までの月数<UnitInput unit="ヶ月" value={refillDraft.intervalMonths} onChange={(v) => setRefillDraft({ ...refillDraft, intervalMonths: v })} /></label>
-      <div className="action-row form-actions">
-        <button className="btn primary" type="submit">保存する</button>
-      </div>
       <div className="action-row sub-actions">
         <button type="button" className="text-btn danger" onClick={() => deleteRefill(item)}><Icon name="trash" size={18} />削除</button>
+      </div>
+      <div className="action-row form-actions">
+        <button className="btn primary" type="submit">保存する</button>
       </div>
     </form>
   );
