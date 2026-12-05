@@ -3,7 +3,7 @@ import type { CandidatePhotos, Category, ItemColor, OwnedStatus, PhotoSlot, Refi
 // ---------- 定数・小道具 ----------
 
 export const DATA_KEY = "yuki-wishlist-data";
-export const APP_VERSION = "1.1.1";
+export const APP_VERSION = "1.1.2";
 export const VIEW_KEY = "yuki-wishlist-active-view";
 // 初回だけ見せる説明を閉じたかどうか（画面の表示状態だけ。記録データとは別）
 export const HINTS_DISMISSED_KEY = "yuki-wishlist-hints-dismissed";
@@ -49,6 +49,8 @@ export const COLORS: { name: ItemColor; hex: string | null }[] = [
 ];
 export const colorNames = COLORS.map((c) => c.name);
 export const OWNED_STATUSES: OwnedStatus[] = ["持ってる", "余り", "手放した"];
+export const ownedStatusLabel = (status: OwnedStatus) => status === "持ってる" ? "所持" : status === "手放した" ? "手放し" : "余り";
+export const themeStatusLabel = (status: ThemeStatus) => status === "買った" ? "購入" : status === "やめた" ? "見送り" : "未購入";
 export const RELEASE_REASONS: ReleaseReason[] = ["売った", "捨てた", "譲った", "実家に置いた"];
 /** 型番・保証期限を出すカテゴリ */
 export const showsModel = (category: Category) => category === "家電" || category === "ガジェット" || category === "美容・身だしなみ";
@@ -105,7 +107,7 @@ export const dateShort = (v: string) => {
   const base = `${p.month}/${p.day}(${p.weekday})`;
   return p.year === new Date().getFullYear() ? base : `${p.year}/${base}`;
 };
-export const releaseDateLabel = (releaseDate: string) => releaseDate ? (releaseDate < today() ? `発売済み ${dateLabel(releaseDate)}` : `${dateLabel(releaseDate)}発売`) : "";
+export const releaseDateLabel = (releaseDate: string) => releaseDate ? (releaseDate < today() ? `発売 ${dateLabel(releaseDate)}` : `${dateLabel(releaseDate)}発売`) : "";
 export const addMonths = (dateStr: string, months: number) => {
   const d = new Date(`${dateStr.slice(0, 10)}T12:00:00`);
   d.setMonth(d.getMonth() + months);

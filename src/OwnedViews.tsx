@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { COLORS, KINDS, KIND_EXAMPLES, RELEASE_REASONS, categories, dateLabel, dateShort, fmtPrice, parseDecimalInput, satLabels, sats, showsModel, showsSize, today } from "./helpers";
+import { COLORS, KINDS, KIND_EXAMPLES, RELEASE_REASONS, categories, dateLabel, dateShort, fmtPrice, ownedStatusLabel, parseDecimalInput, satLabels, sats, showsModel, showsSize, today } from "./helpers";
 import { Icon } from "./Icon";
 import { UnitInput, YenInput } from "./ui";
 import { groupByKind, matchesOwned, sizeText, tileLabel, usedTags } from "./ownedLogic";
@@ -121,7 +121,7 @@ export function OwnedView({ items, filter, setFilter, onOpen, onAdd }: {
             <div className="segmented" role="tablist" aria-label="状態">
               {statuses.map((s) => (
                 <button key={s} type="button" role="tab" aria-selected={status === s} className={status === s ? "seg on" : "seg"} onClick={() => set({ status: s })}>
-                  {s}<span className="seg-count">{byStatus(s).length}</span>
+                  {ownedStatusLabel(s)}<span className="seg-count">{byStatus(s).length}</span>
                 </button>
               ))}
             </div>
@@ -186,11 +186,11 @@ export function OwnedDetail({ item, themeTitle, refillName, onAddSatisfaction }:
       <p className="owned-detail-meta">
         {[item.category, item.kind].filter(Boolean).join("・")}
         {item.color && <span className="owned-color">{colorDot(item.color)}{item.color}</span>}
-        {item.status !== "持ってる" && <span className="status-pill">{item.status}</span>}
+        {item.status !== "持ってる" && <span className="status-pill">{ownedStatusLabel(item.status)}</span>}
       </p>
       {item.tags.length > 0 && <div className="tag-list">{item.tags.map((t) => <span className="tag" key={t}>{t}</span>)}</div>}
       <dl className="facts">
-        <Fact label="買った日" value={item.purchasedDate ? dateLabel(item.purchasedDate) : ""} />
+        <Fact label="購入日" value={item.purchasedDate ? dateLabel(item.purchasedDate) : ""} />
         <Fact label="価格" value={fmtPrice(item.price)} />
         <Fact label="店" value={item.shop} />
         <Fact label="満足度" value={item.satisfaction ? `${item.satisfaction}：${satLabels[item.satisfaction]}` : ""} />
@@ -198,12 +198,12 @@ export function OwnedDetail({ item, themeTitle, refillName, onAddSatisfaction }:
         <Fact label="大きさ" value={sizeText(item.size)} wide />
         <Fact label="型番" value={item.modelNumber} />
         <Fact label="保証期限" value={item.warrantyUntil ? dateLabel(item.warrantyUntil) : ""} />
-        <Fact label="手放した" value={item.status === "手放した" ? [item.releasedDate ? dateLabel(item.releasedDate) : "", item.releaseReason ?? ""].filter(Boolean).join("・") || "日付なし" : ""} />
+        <Fact label="手放し" value={item.status === "手放した" ? [item.releasedDate ? dateLabel(item.releasedDate) : "", item.releaseReason ?? ""].filter(Boolean).join("・") || "日付なし" : ""} />
         <Fact label="補充の用途" value={refillName ?? ""} />
         <Fact label="元のほしいもの" value={themeTitle ?? ""} />
         <Fact label="メモ" value={item.memo} wide />
       </dl>
-      {!item.satisfaction && item.status !== "余り" && <button className="btn small" type="button" onClick={onAddSatisfaction}><Icon name="pencil" size={18} />満足度を追記</button>}
+      {!item.satisfaction && item.status !== "余り" && <button className="btn small" type="button" onClick={onAddSatisfaction}><Icon name="pencil" size={18} />満足度を入力</button>}
     </div>
   );
 }
@@ -213,7 +213,7 @@ export function ReleaseForm({ onSubmit, onCancel }: { onSubmit: (date: string, r
   const [date, setDate] = useState(today());
   return (
     <div className="modal-form">
-      <label>手放した日<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+      <label>手放し日<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
       <span className="field-title">理由</span>
       <div className="reason-grid">
         {RELEASE_REASONS.map((r) => <button key={r} type="button" className="btn" onClick={() => onSubmit(date, r)}>{r}</button>)}
@@ -359,7 +359,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
         <div>
           <span className="field-title">状態</span>
           <div className="chip-wrap" role="group" aria-label="状態">
-            {(["持ってる", "余り"] as OwnedStatus[]).map((s) => <button key={s} type="button" className={d.status === s ? "chip on" : "chip"} aria-pressed={d.status === s} onClick={() => set({ status: s })}>{s}</button>)}
+            {(["持ってる", "余り"] as OwnedStatus[]).map((s) => <button key={s} type="button" className={d.status === s ? "chip on" : "chip"} aria-pressed={d.status === s} onClick={() => set({ status: s })}>{ownedStatusLabel(s)}</button>)}
           </div>
         </div>
       )}
@@ -372,10 +372,10 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
         </label>
       )}
       <details className="form-details" open={buyOpen} onToggle={(e) => setBuyOpen(e.currentTarget.open)}>
-        <summary>買ったときのこと<Icon name="chevron-down" size={18} /></summary>
+        <summary>購入情報<Icon name="chevron-down" size={18} /></summary>
         <div className="modal-form">
           <div className="grid-2 date-amount">
-            <label>買った日<input type="date" value={d.purchasedDate} onChange={(e) => set({ purchasedDate: e.target.value })} /></label>
+            <label>購入日<input type="date" value={d.purchasedDate} onChange={(e) => set({ purchasedDate: e.target.value })} /></label>
             <label>価格<YenInput value={price} onChange={setPrice} /></label>
           </div>
           <label>店<input value={d.shop} onChange={(e) => set({ shop: e.target.value })} /></label>
@@ -404,9 +404,9 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
       )}
       <label>メモ<textarea value={d.memo} onChange={(e) => set({ memo: e.target.value })} /></label>
       {error && <p className="danger-text">{error}</p>}
-      {onDelete && <div className="action-row sub-actions"><button type="button" className="text-btn danger" onClick={onDelete}><Icon name="trash" size={18} />削除</button></div>}
-      <div className="action-row form-actions">
-        <button className="btn primary" type="submit" disabled={saving || busy || !d.name.trim()}>{saving ? "保存中…" : busy ? "写真を処理中…" : "保存する"}</button>
+      <div className={`action-row form-actions${onDelete ? " split" : ""}`}>
+        {onDelete && <button type="button" className="btn danger-soft" onClick={onDelete}>削除</button>}
+        <button className="btn primary" type="submit" disabled={saving || busy || !d.name.trim()}>{saving ? "保存中…" : busy ? "写真を処理中…" : "保存"}</button>
       </div>
     </form>
   );
@@ -420,7 +420,7 @@ export function LeftoverKindForm({ productName, onPick }: { productName: string;
       <div className="chip-wrap">
         {KINDS["日用品"].map((k) => <button key={k} type="button" className="chip" onClick={() => onPick(k)}>{k}</button>)}
       </div>
-      <div className="action-row"><button className="btn" type="button" onClick={() => onPick("")}>種類を選ばずに入れる</button></div>
+      <div className="action-row"><button className="btn" type="button" onClick={() => onPick("")}>種類なしで追加</button></div>
     </div>
   );
 }

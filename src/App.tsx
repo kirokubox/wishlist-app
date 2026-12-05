@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, parseIntInput, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today } from "./helpers";
+import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, parseIntInput, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today, themeStatusLabel } from "./helpers";
 import { downloadBlob, downloadText } from "./fileUtils";
 import { applyImportPreview, buildImportPreview } from "./importPreview";
 import type { ImportPreview } from "./importPreview";
@@ -143,7 +143,7 @@ function App() {
   const [importMessage, setImportMessage] = useState("");
   const [photoBackupBusy, setPhotoBackupBusy] = useState(false);
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const confirmDiscard = (close: () => void) => setDialog({ message: "入力した内容は保存されていません。閉じますか？", confirmLabel: "閉じる", cancelLabel: "戻る", onConfirm: close });
+  const confirmDiscard = (close: () => void) => setDialog({ message: "入力した内容を破棄しますか？", confirmLabel: "破棄", cancelLabel: "キャンセル", onConfirm: close });
   const [toast, setToastState] = useState<ToastState | null>(null);
   const toastRef = useRef<ToastState | null>(null);
   const [dismissedHints, setDismissedHints] = useState<string[]>(loadDismissedHints);
@@ -270,13 +270,13 @@ function App() {
   };
 
   const stopTheme = (theme: WishlistTheme) => setDialog({
-    message: `「${theme.title}」をやめたにしますか？`,
-    detail: "「終えたもの」へ移ります。あとから戻せます。",
-    confirmLabel: "やめたにする",
+    message: `「${theme.title}」を見送りますか？`,
+    detail: "「完了」へ移ります。あとから戻せます。",
+    confirmLabel: "見送り",
     onConfirm: () => {
       updateTheme(theme.id, (t) => ({ ...t, status: "やめた" }));
       setEditingThemeId("");
-      showToast({ text: `「${theme.title}」をやめたにしました`, undo: () => updateTheme(theme.id, (t) => ({ ...t, status: "未購入" })) });
+      showToast({ text: `「${theme.title}」を見送りにしました`, undo: () => updateTheme(theme.id, (t) => ({ ...t, status: "未購入" })) });
     },
   });
 
@@ -527,7 +527,7 @@ function App() {
     setReleaseId("");
     setOwnedDetailId("");
     showToast({
-      text: `「${item.name}」を手放したにしました`,
+      text: `「${item.name}」を手放しにしました`,
       undo: () => updateOwnedItem(item.id, (o) => ({ ...o, status: item.status, releasedDate: item.releasedDate, releaseReason: item.releaseReason })),
     });
   };
@@ -565,7 +565,7 @@ function App() {
 
   const undoRefillPurchase = (item: RefillItem) => setDialog({
     message: `「${refillName(item)}」の前回の購入記録（${dateLabel(lastPurchase(item))}）を取り消しますか？`,
-    confirmLabel: "記録を取り消す",
+    confirmLabel: "購入を取り消す",
     danger: true,
     onConfirm: () => updateRefill(item.id, (r) => ({ ...r, purchases: r.purchases.slice(1) })),
   });
@@ -590,8 +590,8 @@ function App() {
       setDialog({
         message: `前の「${previous}」はまだ残っていますか？`,
         detail: "残っていれば、持ち物の「余り」に入れておけます。",
-        confirmLabel: "残ってる",
-        cancelLabel: "残ってない",
+        confirmLabel: "あり",
+        cancelLabel: "なし",
         onConfirm: () => setLeftoverAsk({ refillId: before.id, productName: previous }),
       });
     }
@@ -652,7 +652,7 @@ function App() {
       setDialog({
         message: "写真つきバックアップから戻しますか？",
         detail: `いまのテーマ・候補・持ち物・補充・写真を、ZIPの内容（テーマ ${backup.data.themes.length}件・候補 ${candidateCount}件・持ち物 ${backup.data.ownedItems.length}件・補充 ${backup.data.refillItems.length}件・写真 ${backup.photoCount}枚）へ入れ替えます。${missingDetail ? `${missingDetail}はZIPに含まれていないため、復元後に「読込失敗」と表示されます。` : ""}この操作は取り消せません。`,
-        confirmLabel: "写真ごと入れ替える",
+        confirmLabel: "復元",
         danger: true,
         onConfirm: () => {
           setImportMessage("写真つきバックアップから戻しています…");
@@ -793,16 +793,16 @@ function App() {
         <label>発売日（任意）<input type="date" value={themeDraft.releaseDate} onChange={(e) => setThemeDraft({ ...themeDraft, releaseDate: e.target.value })} /></label>
       </div>
       <KindPicker key={themeDraft.category} category={themeDraft.category} value={themeDraft.kind} onChange={(kind) => setThemeDraft({ ...themeDraft, kind })} />
-      <label>欲しい理由<textarea value={themeDraft.reason} onChange={(e) => setThemeDraft({ ...themeDraft, reason: e.target.value })} placeholder="なぜ欲しいのか。あとで冷静に見返す用" /></label>
+      <label>ほしい理由<textarea value={themeDraft.reason} onChange={(e) => setThemeDraft({ ...themeDraft, reason: e.target.value })} placeholder="なぜほしいのか。あとで冷静に見返す用" /></label>
       <label>メモ<textarea value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
       <div className="action-row sub-actions">
         {theme.status === "未購入"
-          ? <button type="button" className="text-btn danger" onClick={() => stopTheme(theme)}>やめたにする</button>
+          ? <button type="button" className="text-btn danger" onClick={() => stopTheme(theme)}>見送り</button>
           : <button type="button" className="text-btn" onClick={() => restoreTheme(theme)}><Icon name="rotate-ccw" size={18} />ほしいものに戻す</button>}
-        <button type="button" className="text-btn danger" onClick={() => deleteTheme(theme)}><Icon name="trash" size={18} />削除</button>
       </div>
-      <div className="action-row form-actions">
-        <button className="btn primary" type="submit">保存する</button>
+      <div className="action-row form-actions split">
+        <button type="button" className="btn danger-soft" onClick={() => deleteTheme(theme)}>削除</button>
+        <button className="btn primary" type="submit">保存</button>
       </div>
     </form>
   );
@@ -838,14 +838,14 @@ function App() {
         </div>
         <label>店名・サイト名（必須）<input value={candidateDraft.shop} onChange={(e) => setCandidateDraft({ ...candidateDraft, shop: e.target.value })} required placeholder="例：ユニクロ 〇〇店" /></label>
         <div className="grid-2">
-          <label>金額（任意）<YenInput value={candidateDraft.price} onChange={(v) => setCandidateDraft({ ...candidateDraft, price: v })} /></label>
+          <label>価格（任意）<YenInput value={candidateDraft.price} onChange={(v) => setCandidateDraft({ ...candidateDraft, price: v })} /></label>
           <label>メモ（任意）<input value={candidateDraft.memo} onChange={(e) => setCandidateDraft({ ...candidateDraft, memo: e.target.value })} /></label>
         </div>
         {editing && (
           <section className="price-history-block">
             <div className="price-history-head">
-              <span className="field-title">値段の記録</span>
-              {!priceRecordOpen && <button type="button" className="btn small" onClick={() => setPriceRecordOpen(true)}>値段を記録</button>}
+              <span className="field-title">価格の履歴</span>
+              {!priceRecordOpen && <button type="button" className="btn small" onClick={() => setPriceRecordOpen(true)}>価格を追加</button>}
             </div>
             {priceRecordOpen && (
               <div className="price-record-form">
@@ -854,7 +854,7 @@ function App() {
                   <label>金額<YenInput value={priceRecordDraft.price} onChange={(v) => setPriceRecordDraft({ ...priceRecordDraft, price: v })} /></label>
                 </div>
                 <button type="button" className="btn primary small" disabled={!priceRecordDraft.date || priceRecordDraft.price.trim() === ""} onClick={() => addPriceRecord(theme, editing)}>追加</button>
-                <button type="button" className="text-btn" onClick={() => { setPriceRecordOpen(false); setPriceRecordDraft(emptyPriceRecordDraft()); }}>やめる</button>
+                <button type="button" className="text-btn" onClick={() => { setPriceRecordOpen(false); setPriceRecordDraft(emptyPriceRecordDraft()); }}>キャンセル</button>
               </div>
             )}
             {sortPriceHistory(editing.priceHistory).length > 0 ? (
@@ -869,7 +869,8 @@ function App() {
             ) : <p className="meta">記録はまだありません。今の金額だけの候補もそのまま使えます。</p>}
           </section>
         )}
-        <div className="action-row form-actions">
+        <div className={`action-row form-actions${editing ? " split" : ""}`}>
+          {editing && <button type="button" className="btn danger-soft" onClick={() => deleteCandidate(theme, editing)}>削除</button>}
           <button className="btn primary" type="submit" disabled={candidateSaving || slotBusyCount > 0}>{candidateSaving ? "保存中…" : slotBusyCount > 0 ? "写真を処理中…" : editing ? "候補を保存" : "候補を追加"}</button>
         </div>
       </form>
@@ -901,13 +902,13 @@ function App() {
       <label>一言（任意）<input value={purchaseDraft.note} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, note: e.target.value })} placeholder="よかった点・後悔など" /></label>
       <label className="switch-row">
         <span className="switch-text">
-          <span>このテーマを終える</span>
-          <span className="meta">{purchaseDraft.endTheme ? "ほしいものから「終えたもの」へ移します" : "テーマはほしいものに残ります"}</span>
+          <span>テーマを完了</span>
+          <span className="meta">{purchaseDraft.endTheme ? "ほしいものから「完了」へ移します" : "テーマはほしいものに残ります"}</span>
         </span>
         <input type="checkbox" role="switch" className="switch" checked={purchaseDraft.endTheme} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, endTheme: e.target.checked })} />
       </label>
       <div className="action-row form-actions">
-        <button className="btn primary" type="submit"><Icon name="circle-check" size={18} />持ち物に入れる</button>
+        <button className="btn primary" type="submit"><Icon name="circle-check" size={18} />持ち物に追加</button>
       </div>
     </form>
   );
@@ -917,11 +918,9 @@ function App() {
       <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
       <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
       <label>再表示までの月数<UnitInput unit="ヶ月" value={refillDraft.intervalMonths} onChange={(v) => setRefillDraft({ ...refillDraft, intervalMonths: v })} /></label>
-      <div className="action-row sub-actions">
-        <button type="button" className="text-btn danger" onClick={() => deleteRefill(item)}><Icon name="trash" size={18} />削除</button>
-      </div>
-      <div className="action-row form-actions">
-        <button className="btn primary" type="submit">保存する</button>
+      <div className="action-row form-actions split">
+        <button type="button" className="btn danger-soft" onClick={() => deleteRefill(item)}>削除</button>
+        <button className="btn primary" type="submit">保存</button>
       </div>
     </form>
   );
@@ -974,7 +973,7 @@ function App() {
     <article className="card theme-card" key={theme.id}>
       <div className="card-head">
         <div className="card-head-main">
-          <h3>{theme.status !== "未購入" && <span className="status-pill">{theme.status}</span>}{theme.title}</h3>
+          <h3>{theme.status !== "未購入" && <span className="status-pill">{themeStatusLabel(theme.status)}</span>}{theme.title}</h3>
           <p className="meta">{[[theme.category, theme.kind].filter(Boolean).join("・"), releaseDateLabel(theme.releaseDate), `登録 ${dateShort(theme.createdAt)}`].filter(Boolean).map((part, i) => <span key={i}>{i > 0 && " · "}<span className="nowrap">{part}</span></span>)}</p>
         </div>
         <IconButton icon="pencil" label={`「${theme.title}」を編集`} onClick={() => startEditTheme(theme)} />
@@ -992,7 +991,7 @@ function App() {
       ) : (
         <div className="action-row">
           <button className="btn small" type="button" onClick={() => openCandidateForm(theme.id)}><Icon name="plus" size={18} />候補を追加</button>
-          <button className="btn small" type="button" onClick={() => startPurchase(theme)}><Icon name="circle-check" size={18} />買った</button>
+          <button className="btn small" type="button" onClick={() => startPurchase(theme)}><Icon name="circle-check" size={18} />購入</button>
         </div>
       )}
     </article>
@@ -1001,7 +1000,7 @@ function App() {
   const renderSearchView = () => (
     <div className="screen-body">
       <form className="quick-add" onSubmit={submitQuickTheme}>
-        <input value={quickTheme} onChange={(e) => setQuickTheme(e.target.value)} placeholder="欲しいものを名前だけで追加" aria-label="テーマ名" />
+        <input value={quickTheme} onChange={(e) => setQuickTheme(e.target.value)} placeholder="ほしいもの" aria-label="テーマ名" />
         <button className="send-btn" type="submit" disabled={!quickTheme.trim()} aria-label="ほしいものを追加"><Icon name="plus" /></button>
       </form>
       <label className="search-box"><Icon name="search" size={18} /><input type="search" enterKeyHint="search" value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} placeholder="検索" aria-label="ほしいものを検索" /></label>
@@ -1010,7 +1009,7 @@ function App() {
       {([
         ["発売予定", scheduledThemes],
         ["候補あり", candidateThemes],
-        ["テーマだけ", themeOnlyThemes],
+        ["候補なし", themeOnlyThemes],
       ] as const).filter(([, items]) => items.length > 0).map(([groupName, items]) => (
         <section className="list-section" key={groupName}>
           <h2 className="section-title">{groupName}<span className="count">{items.length}</span></h2>
@@ -1021,7 +1020,7 @@ function App() {
         <section className="list-section">
           <button className="section-toggle" type="button" aria-expanded={finishedOpen} onClick={() => setFinishedOpen(!finishedOpen)}>
             <span className={finishedOpen ? "fold-caret open" : "fold-caret"}><Icon name="chevron-right" size={18} /></span>
-            <span>終えたもの</span><span className="count">{finishedThemes.length}</span>
+            <span>完了</span><span className="count">{finishedThemes.length}</span>
           </button>
           {finishedOpen && <div className="card-list">{finishedThemes.map(renderThemeCard)}</div>}
         </section>
@@ -1034,11 +1033,11 @@ function App() {
       <div className="row-main">
         <b className="row-title">{refillName(item)}</b>
         <p className="row-sub">
-          <span className="nowrap">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "まだ買っていない"}</span> · <span className="nowrap">{item.intervalMonths}ヶ月ごと</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}
+          <span className="nowrap">{lastPurchase(item) ? `前回 ${dateShort(lastPurchase(item))}` : "未購入"}</span> · <span className="nowrap">{item.intervalMonths}ヶ月ごと</span>{refillIntervalLabel(item) && <> · <span className="nowrap">{refillIntervalLabel(item)}</span></>}
           {hasLeftover(ownedItems, item.id) && <> · <button type="button" className="leftover-link" onClick={() => openOwned({ status: "余り" })}>余りあり</button></>}
         </p>
       </div>
-      <button className="btn small primary" type="button" onClick={() => buyRefill(item)}><Icon name="circle-check" size={18} />買った</button>
+      <button className="btn small primary" type="button" onClick={() => buyRefill(item)}><Icon name="circle-check" size={18} />購入</button>
       <IconButton icon="pencil" label={`「${refillName(item)}」を編集`} onClick={() => startEditRefill(item)} />
     </div>
   );
@@ -1061,7 +1060,7 @@ function App() {
       <section className="list-section">
         <button className="section-toggle" type="button" aria-expanded={waitingOpen} onClick={() => setWaitingOpen(!waitingOpen)}>
           <span className={waitingOpen ? "fold-caret open" : "fold-caret"}><Icon name="chevron-right" size={18} /></span>
-          <span>待機中（購入済み）</span><span className="count">{waitingRefills.length}</span>
+          <span>待機中</span><span className="count">{waitingRefills.length}</span>
         </button>
         {waitingOpen && (waitingRefills.length > 0 ? (
           <div className="card list-rows">
@@ -1079,7 +1078,7 @@ function App() {
                   items={[
                     { label: "編集", icon: "pencil", onSelect: () => startEditRefill(item) },
                     { label: "今すぐ表示", icon: "rotate-ccw", onSelect: () => resurfaceRefill(item) },
-                    { label: "記録を取り消す", icon: "x", danger: true, onSelect: () => undoRefillPurchase(item) },
+                    { label: "購入を取り消す", icon: "x", danger: true, onSelect: () => undoRefillPurchase(item) },
                   ]}
                 />
               </div>
@@ -1106,7 +1105,7 @@ function App() {
             <span>すでにある分 テーマ{importPreview.duplicateThemeCount}・候補{importPreview.duplicateCandidateCount}・持ち物{importPreview.duplicateOwnedCount}・補充{importPreview.duplicateRefillCount}</span>
           </div>
           {importPreview.warnings.map((x) => <p className="warning-text" key={x}>{x}</p>)}
-          <button className="btn primary" type="button" onClick={applyImport}>{recovery ? "このバックアップから戻す" : "新しい分だけ追加する"}</button>
+          <button className="btn primary" type="button" onClick={applyImport}>{recovery ? "復元" : "追加"}</button>
         </>
       ) : importPreview.errors.map((x) => <p className="danger-text" key={x}>{x}</p>)}
     </div>
@@ -1192,24 +1191,24 @@ function App() {
           ? <p className="recovery-detail">読めなかった元データは端末内の別キー「{initialLoad.recovery.backupKey}」へ退避しました。</p>
           : <p className="danger-text">元データを別の場所へ退避できませんでした。端末の空き容量不足や、ブラウザの保存制限が考えられます。</p>}
         <label className="btn primary recovery-file">
-          写真なしJSONを選ぶ
+          バックアップを選ぶ
           <input type="file" accept="application/json,.json" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; readImportFile(file); }} />
         </label>
         <label className="btn recovery-file">
-          写真つきZIPを選ぶ
+          写真つきバックアップを選ぶ
           <input type="file" accept="application/zip,.zip" onChange={(e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; choosePhotoBackup(file); }} />
         </label>
         {importMessage && <p className="status-line" role="status">{importMessage}</p>}
         {renderImportPreview(true)}
-        <button className="btn" type="button" onClick={startWithEmptyData}>このまま新しく始める</button>
+        <button className="btn" type="button" onClick={startWithEmptyData}>新しく始める</button>
       </section>
     </div>
   );
 
   const ownedMenuItems = (item: OwnedItem) => [
-    ...(item.status === "持ってる" ? [{ label: "手放した", icon: "package" as IconName, onSelect: () => setReleaseId(item.id) }] : []),
-    ...(item.status === "余り" ? [{ label: "使い切った", icon: "circle-check" as IconName, onSelect: () => useUpLeftover(item) }] : []),
-    ...(item.status === "手放した" ? [{ label: "持ってるに戻す", icon: "rotate-ccw" as IconName, onSelect: () => backToOwned(item) }] : []),
+    ...(item.status === "持ってる" ? [{ label: "手放し", icon: "package" as IconName, onSelect: () => setReleaseId(item.id) }] : []),
+    ...(item.status === "余り" ? [{ label: "使い切り", icon: "circle-check" as IconName, onSelect: () => useUpLeftover(item) }] : []),
+    ...(item.status === "手放した" ? [{ label: "所持に戻す", icon: "rotate-ccw" as IconName, onSelect: () => backToOwned(item) }] : []),
     { label: "削除", icon: "trash" as IconName, danger: true, onSelect: () => deleteOwned(item) },
   ];
   const overlayStrip = overlayPhoto?.category && overlayPhoto.kind ? { category: overlayPhoto.category, kind: overlayPhoto.kind } : null;
@@ -1237,7 +1236,7 @@ function App() {
       </main>
       {editingTheme && <Modal title="テーマを編集" dirty={themeDirty} onDirtyClose={() => confirmDiscard(() => setEditingThemeId(""))} onClose={() => setEditingThemeId("")}>{renderThemeEditForm(editingTheme)}</Modal>}
       {candidateFormTheme && <Modal title={editingCandidateId ? "候補を編集" : "候補を追加"} dirty={candidateDirty} onDirtyClose={() => confirmDiscard(closeCandidateForm)} onClose={closeCandidateForm}>{renderCandidateForm(candidateFormTheme)}</Modal>}
-      {purchaseTheme && <Modal title="買った" dirty={purchaseDirty} onDirtyClose={() => confirmDiscard(() => setPurchaseThemeId(""))} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
+      {purchaseTheme && <Modal title="購入" dirty={purchaseDirty} onDirtyClose={() => confirmDiscard(() => setPurchaseThemeId(""))} onClose={() => setPurchaseThemeId("")}>{renderPurchaseForm(purchaseTheme)}</Modal>}
       {editingRefill && <Modal title="補充を編集" dirty={refillDirty} onDirtyClose={() => confirmDiscard(() => setEditingRefillId(""))} onClose={() => setEditingRefillId("")}>{renderRefillEditForm(editingRefill)}</Modal>}
       {ownedDetail && !ownedForm && !releaseItem && (
         <Modal
@@ -1257,7 +1256,7 @@ function App() {
         </Modal>
       )}
       {ownedForm && (
-        <Modal title={ownedForm.isNew ? "持ち物を足す" : "持ち物を編集"} dirty={ownedDirty} onDirtyClose={() => confirmDiscard(() => { setOwnedForm(null); setOwnedDirty(false); })} onClose={() => { setOwnedForm(null); setOwnedDirty(false); }}>
+        <Modal title={ownedForm.isNew ? "持ち物を追加" : "持ち物を編集"} dirty={ownedDirty} onDirtyClose={() => confirmDiscard(() => { setOwnedForm(null); setOwnedDirty(false); })} onClose={() => { setOwnedForm(null); setOwnedDirty(false); }}>
           <OwnedForm
             key={ownedForm.item.id}
             initial={ownedForm.item}
@@ -1271,7 +1270,7 @@ function App() {
         </Modal>
       )}
       {releaseItem && (
-        <Modal title="手放した" onClose={() => setReleaseId("")}>
+        <Modal title="手放し" onClose={() => setReleaseId("")}>
           <p className="meta form-context">{releaseItem.name}</p>
           <ReleaseForm onSubmit={(date, reason) => releaseOwned(releaseItem, date, reason)} onCancel={() => setReleaseId("")} />
         </Modal>
