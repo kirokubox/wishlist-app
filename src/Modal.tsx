@@ -1,10 +1,11 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef } from "react";
 import { IconButton } from "./ui";
 
 // ---------- モーダル ----------
 
 export function Modal({ title, onClose, onDirtyClose, dirty = false, children, actions }: { title: string; onClose: () => void; onDirtyClose?: () => void; dirty?: boolean; children: ReactNode; actions?: ReactNode }) {
-  const [typed, setTyped] = useState(false);
+  // 文字を打ったかは ref で持つ（state にすると、最初の1文字の input の途中で描き直しが起き、打った文字が消えていた）
+  const typed = useRef(false);
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -12,12 +13,12 @@ export function Modal({ title, onClose, onDirtyClose, dirty = false, children, a
       document.body.style.overflow = previous;
     };
   }, []);
-  const requestClose = () => dirty && typed ? onDirtyClose?.() : onClose();
+  const requestClose = () => dirty && typed.current ? onDirtyClose?.() : onClose();
   return (
     <div className="modal-backdrop" onClick={requestClose}>
       <div className="modal-panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()} onInputCapture={(e) => {
         const target = e.target;
-        if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) setTyped(true);
+        if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && ["text", "number", "search"].includes(target.type))) typed.current = true;
       }}>
         <div className="sheet-handle" aria-hidden="true" />
         <div className="modal-head">
