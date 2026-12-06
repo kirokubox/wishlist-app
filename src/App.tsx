@@ -20,6 +20,7 @@ import { SummaryView } from "./SummaryView";
 import { IconButton, OverflowMenu, UnitInput, YenInput } from "./ui";
 import { refillIntervalLabel } from "./yearlySummary";
 import type { ActiveView, Category, OwnedItem, PhotoSlot, RefillItem, Satisfaction, WishlistCandidate, WishlistData, WishlistTheme } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 // ---------- 本体 ----------
 
@@ -782,7 +783,7 @@ function App() {
 
   const renderThemeEditForm = (theme: WishlistTheme) => (
     <form className="modal-form" onSubmit={submitThemeEdit}>
-      <label>テーマ名<input value={themeDraft.title} onChange={(e) => setThemeDraft({ ...themeDraft, title: e.target.value })} required /></label>
+      <label>テーマ名<input maxLength={TEXT_MAX.name} value={themeDraft.title} onChange={(e) => setThemeDraft({ ...themeDraft, title: e.target.value })} required /></label>
       <div className="grid-2">
         <label>カテゴリ<select value={themeDraft.category} onChange={(e) => {
           const category = e.target.value as Category;
@@ -794,7 +795,7 @@ function App() {
       </div>
       <KindPicker key={themeDraft.category} category={themeDraft.category} value={themeDraft.kind} onChange={(kind) => setThemeDraft({ ...themeDraft, kind })} />
       <label>ほしい理由<textarea value={themeDraft.reason} onChange={(e) => setThemeDraft({ ...themeDraft, reason: e.target.value })} placeholder="なぜほしいのか。あとで冷静に見返す用" /></label>
-      <label>メモ<textarea value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
+      <label>メモ<textarea maxLength={TEXT_MAX.memo} value={themeDraft.memo} onChange={(e) => setThemeDraft({ ...themeDraft, memo: e.target.value })} /></label>
       <div className="action-row sub-actions">
         {theme.status === "未購入"
           ? <button type="button" className="text-btn danger" onClick={() => stopTheme(theme)}>見送り</button>
@@ -836,10 +837,10 @@ function App() {
             })}
           </div>
         </div>
-        <label>店名・サイト名（必須）<input value={candidateDraft.shop} onChange={(e) => setCandidateDraft({ ...candidateDraft, shop: e.target.value })} required placeholder="例：ユニクロ 〇〇店" /></label>
+        <label>店名・サイト名（必須）<input maxLength={TEXT_MAX.name} value={candidateDraft.shop} onChange={(e) => setCandidateDraft({ ...candidateDraft, shop: e.target.value })} required placeholder="例：ユニクロ 〇〇店" /></label>
         <div className="grid-2">
           <label>価格（任意）<YenInput value={candidateDraft.price} onChange={(v) => setCandidateDraft({ ...candidateDraft, price: v })} /></label>
-          <label>メモ（任意）<input value={candidateDraft.memo} onChange={(e) => setCandidateDraft({ ...candidateDraft, memo: e.target.value })} /></label>
+          <label>メモ（任意）<input maxLength={TEXT_MAX.memo} value={candidateDraft.memo} onChange={(e) => setCandidateDraft({ ...candidateDraft, memo: e.target.value })} /></label>
         </div>
         {editing && (
           <section className="price-history-block">
@@ -880,7 +881,7 @@ function App() {
   const renderPurchaseForm = (theme: WishlistTheme) => (
     <form className="modal-form" onSubmit={(e) => submitPurchase(theme, e)}>
       <p className="meta form-context">{theme.title}</p>
-      <label>持ち物の名前<input value={purchaseDraft.name} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, name: e.target.value })} placeholder={theme.title} /></label>
+      <label>持ち物の名前<input maxLength={TEXT_MAX.name} value={purchaseDraft.name} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, name: e.target.value })} placeholder={theme.title} /></label>
       {theme.candidates.length > 0 && (
         <label>買った候補<select value={purchaseDraft.candidateId} onChange={(e) => {
           const candidateId = e.target.value;
@@ -899,7 +900,7 @@ function App() {
         <option value="">未記入</option>
         {sats.map((v) => <option key={v} value={v}>{v}：{satLabels[v]}</option>)}
       </select></label>
-      <label>一言（任意）<input value={purchaseDraft.note} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, note: e.target.value })} placeholder="よかった点・後悔など" /></label>
+      <label>一言（任意）<input maxLength={TEXT_MAX.memo} value={purchaseDraft.note} onChange={(e) => setPurchaseDraft({ ...purchaseDraft, note: e.target.value })} placeholder="よかった点・後悔など" /></label>
       <label className="switch-row">
         <span className="switch-text">
           <span>テーマを完了</span>
@@ -915,8 +916,8 @@ function App() {
 
   const renderRefillEditForm = (item: RefillItem) => (
     <form className="modal-form" onSubmit={submitRefillEdit}>
-      <label>用途<input value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
-      <label>商品名（任意）<input value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
+      <label>用途<input maxLength={TEXT_MAX.memo} value={refillDraft.purpose} onChange={(e) => setRefillDraft({ ...refillDraft, purpose: e.target.value })} required placeholder="例：シャンプー" /></label>
+      <label>商品名（任意）<input maxLength={TEXT_MAX.name} value={refillDraft.productName} onChange={(e) => setRefillDraft({ ...refillDraft, productName: e.target.value })} placeholder="いま使っている商品" /></label>
       <label>再表示までの月数<UnitInput unit="ヶ月" value={refillDraft.intervalMonths} onChange={(v) => setRefillDraft({ ...refillDraft, intervalMonths: v })} /></label>
       <div className="action-row form-actions split">
         <button type="button" className="btn danger-soft" onClick={() => deleteRefill(item)}>削除</button>
@@ -1000,7 +1001,7 @@ function App() {
   const renderSearchView = () => (
     <div className="screen-body">
       <form className="quick-add" onSubmit={submitQuickTheme}>
-        <input value={quickTheme} onChange={(e) => setQuickTheme(e.target.value)} placeholder="ほしいもの" aria-label="テーマ名" />
+        <input maxLength={TEXT_MAX.name} value={quickTheme} onChange={(e) => setQuickTheme(e.target.value)} placeholder="ほしいもの" aria-label="テーマ名" />
         <button className="send-btn" type="submit" disabled={!quickTheme.trim()} aria-label="ほしいものを追加"><Icon name="plus" /></button>
       </form>
       <label className="search-box"><Icon name="search" size={18} /><input type="search" enterKeyHint="search" value={searchKeyword} onChange={(e) => setSearchKeyword(e.target.value)} placeholder="検索" aria-label="ほしいものを検索" /></label>
@@ -1045,7 +1046,7 @@ function App() {
   const renderRefillView = () => (
     <div className="screen-body">
       <form className="quick-add" onSubmit={submitQuickRefill}>
-        <input value={quickRefill} onChange={(e) => setQuickRefill(e.target.value)} placeholder="用途：商品名 で追加" aria-label="用途と商品名" />
+        <input maxLength={TEXT_MAX.name} value={quickRefill} onChange={(e) => setQuickRefill(e.target.value)} placeholder="用途：商品名 で追加" aria-label="用途と商品名" />
         <button className="send-btn" type="submit" disabled={!quickRefill.trim()} aria-label="補充を追加"><Icon name="plus" /></button>
       </form>
       {!dismissedHints.includes("refill") && (

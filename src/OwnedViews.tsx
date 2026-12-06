@@ -6,6 +6,7 @@ import { groupByKind, matchesOwned, sizeText, tileLabel, usedTags } from "./owne
 import { compressImage, photoErrorMessage } from "./photoStore";
 import { PhotoThumb } from "./PhotoThumb";
 import type { Category, ItemColor, OwnedItem, OwnedStatus, RefillItem, ReleaseReason, Satisfaction } from "./types";
+import { TEXT_MAX } from "./textLimits";
 
 // ---------- 持ち物（v1.0.0）：タブ・詳細・入力・照らし合わせの帯 ----------
 
@@ -236,7 +237,7 @@ export function KindPicker({ category, value, onChange }: { category: Category; 
         ))}
         <button type="button" className={custom ? "chip on" : "chip"} aria-pressed={custom} onClick={() => { setCustom(!custom); if (custom) onChange(""); }}>ほかの種類</button>
       </div>
-      {custom && <input className="kind-custom" value={value} onChange={(e) => onChange(e.target.value)} placeholder="種類の名前" aria-label="ほかの種類の名前" />}
+      {custom && <input maxLength={TEXT_MAX.short} className="kind-custom" value={value} onChange={(e) => onChange(e.target.value)} placeholder="種類の名前" aria-label="ほかの種類の名前" />}
       {KIND_EXAMPLES[value] && <p className="meta">例：{KIND_EXAMPLES[value]}</p>}
     </div>
   );
@@ -328,7 +329,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
         </label>
         {hasPhoto && <button type="button" className="text-btn" onClick={() => setPhoto({ blob: null, url: null, removed: true })}><Icon name="x" size={16} />写真を外す</button>}
       </div>
-      <label>名前<input value={d.name} onChange={(e) => set({ name: e.target.value })} required placeholder="例：白のシャツ" /></label>
+      <label>名前<input maxLength={TEXT_MAX.name} value={d.name} onChange={(e) => set({ name: e.target.value })} required placeholder="例：白のシャツ" /></label>
       <div>
         <span className="field-title">カテゴリ</span>
         <div className="chip-wrap" role="group" aria-label="カテゴリ">
@@ -350,7 +351,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
           </div>
         )}
         <div className="tag-input">
-          <input value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(tagDraft); } }} placeholder="例：コットン" aria-label="タグ" />
+          <input maxLength={TEXT_MAX.short} value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(tagDraft); } }} placeholder="例：コットン" aria-label="タグ" />
           <button type="button" className="btn small" disabled={!tagDraft.trim()} onClick={() => addTag(tagDraft)}>追加</button>
         </div>
         {suggestions.length > 0 && <div className="chip-wrap tag-suggest">{suggestions.map((t) => <button key={t} type="button" className="chip small" onClick={() => set({ tags: [...d.tags, t] })}>＋{t}</button>)}</div>}
@@ -378,17 +379,17 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
             <label>購入日<input type="date" value={d.purchasedDate} onChange={(e) => set({ purchasedDate: e.target.value })} /></label>
             <label>価格<YenInput value={price} onChange={setPrice} /></label>
           </div>
-          <label>店<input value={d.shop} onChange={(e) => set({ shop: e.target.value })} /></label>
+          <label>店<input maxLength={TEXT_MAX.name} value={d.shop} onChange={(e) => set({ shop: e.target.value })} /></label>
           <label>満足度<select value={d.satisfaction ?? ""} onChange={(e) => set({ satisfaction: e.target.value ? (Number(e.target.value) as Satisfaction) : null })}>
             <option value="">未記入</option>
             {sats.map((v) => <option key={v} value={v}>{v}：{satLabels[v]}</option>)}
           </select></label>
-          <label>一言<input value={d.purchaseNote} onChange={(e) => set({ purchaseNote: e.target.value })} placeholder="よかった点・後悔など" /></label>
+          <label>一言<input maxLength={TEXT_MAX.memo} value={d.purchaseNote} onChange={(e) => set({ purchaseNote: e.target.value })} placeholder="よかった点・後悔など" /></label>
         </div>
       </details>
       {showsModel(d.category) && (
         <div className="grid-2">
-          <label>型番<input value={d.modelNumber} onChange={(e) => set({ modelNumber: e.target.value })} /></label>
+          <label>型番<input maxLength={TEXT_MAX.name} value={d.modelNumber} onChange={(e) => set({ modelNumber: e.target.value })} /></label>
           <label>保証期限<input type="date" value={d.warrantyUntil} onChange={(e) => set({ warrantyUntil: e.target.value })} /></label>
         </div>
       )}
@@ -402,7 +403,7 @@ export function OwnedForm({ initial, allItems, refillItems, onSave, onDelete, on
           </div>
         </div>
       )}
-      <label>メモ<textarea value={d.memo} onChange={(e) => set({ memo: e.target.value })} /></label>
+      <label>メモ<textarea maxLength={TEXT_MAX.memo} value={d.memo} onChange={(e) => set({ memo: e.target.value })} /></label>
       {error && <p className="danger-text">{error}</p>}
       <div className={`action-row form-actions${onDelete ? " split" : ""}`}>
         {onDelete && <button type="button" className="btn danger-soft" onClick={onDelete}>削除</button>}

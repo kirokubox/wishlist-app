@@ -590,6 +590,14 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* 一覧のカードの題は2行まで。こえたら「…」（v1.1.4。00_共通/25「入力欄の文字の上限」。全文は編集の画面で見る） */
+.card-head-main h3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .meta {
   color: var(--kb-text-3);
   font-size: var(--kb-fs-xs);
@@ -785,6 +793,11 @@ h3 {
   font-size: var(--kb-fs-m);
   font-weight: 600;
   overflow-wrap: anywhere;
+  /* 2行まで。こえたら「…」（v1.1.4） */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .row-sub {
