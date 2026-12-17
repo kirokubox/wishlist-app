@@ -1,3 +1,4 @@
+import { useNavigation } from "./navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { APP_NAME, APP_VERSION, DATA_KEY, DATA_VERSION, DEFAULT_INTERVAL_MONTHS, HINTS_DISMISSED_KEY, VIEW_KEY, categories, dateLabel, dateShort, emptyPhotos, fmtPrice, parseIntInput, isRefillVisible, kindOrder, KINDS, lastPurchase, makeId, nextShowDate, now, photoIdList, photoSlots, refillName, releaseDateLabel, satLabels, sats, today, themeStatusLabel } from "./helpers";
 import { downloadBlob, downloadText } from "./fileUtils";
@@ -174,7 +175,7 @@ function App() {
   }, [themes, refillItems, ownedItems, saveBlocked]);
   useEffect(() => {
     try {
-      localStorage.setItem(VIEW_KEY, activeView);
+      if (activeView !== "settings") localStorage.setItem(VIEW_KEY, activeView);
     } catch {
       setStorageError((current) => current || "画面の状態を端末へ保存できませんでした。端末の空き容量を確認してください。");
     }
@@ -1181,6 +1182,8 @@ function App() {
     { id: "refill", label: "補充", icon: "rotate-ccw" },
     { id: "summary", label: "集計", icon: "chart" },
   ];
+  const startView = useRef(activeView).current;
+  const reselect = useNavigation(activeView, activeView === startView ? null : () => setActiveView(startView), activeView === "settings" ? backView : activeView);
   const closeDialog = () => setDialog(null);
 
   const renderRecoveryView = () => (
@@ -1301,10 +1304,10 @@ function App() {
             <div className="action-row dialog-actions">
               {dialog.onConfirm ? (
                 <>
-                  <button className="btn" type="button" onClick={closeDialog}>{dialog.cancelLabel ?? "キャンセル"}</button>
+                  <button className="btn" type="button" data-dismiss onClick={closeDialog}>{dialog.cancelLabel ?? "キャンセル"}</button>
                   <button className={dialog.danger ? "btn danger" : "btn primary"} type="button" onClick={() => { const run = dialog.onConfirm!; closeDialog(); run(); }}>{dialog.confirmLabel}</button>
                 </>
-              ) : <button className="btn primary" type="button" onClick={closeDialog}>閉じる</button>}
+              ) : <button className="btn primary" type="button" data-dismiss onClick={closeDialog}>閉じる</button>}
             </div>
           </div>
         </div>
@@ -1318,7 +1321,25 @@ function App() {
       )}
       {!saveBlocked && activeView !== "settings" && <nav className="bottom-tabs" aria-label="画面切り替え">
         {nav.map(({ id, label, icon }) => (
-          <button key={id} type="button" className={activeView === id ? "tab active" : "tab"} aria-current={activeView === id ? "page" : undefined} onClick={() => { setActiveView(id); setEditingThemeId(""); closeCandidateForm(); setPurchaseThemeId(""); setEditingRefillId(""); setOwnedDetailId(""); setOwnedForm(null); }}>
+          <button key={id} type="button" className={activeView === id ? "tab active" : "tab"} aria-current={activeView === id ? "page" : undefined} onClick={() => {
+            if (dialog) return;
+            if (id === activeView && !document.querySelector('[role="dialog"],.photo-overlay')) { reselect(); return; }
+            const showList = () => {
+              setActiveView(id);
+              setEditingThemeId("");
+              closeCandidateForm();
+              setPurchaseThemeId("");
+              setEditingRefillId("");
+              setOwnedDetailId("");
+              setOwnedForm(null);
+              setOwnedDirty(false);
+              setOverlayPhoto(null);
+              setReleaseId("");
+              setLeftoverAsk(null);
+            };
+            if (document.querySelector("[data-edited]")) confirmDiscard(showList);
+            else showList();
+          }}>
             <span className="tab-icon"><Icon name={icon} size={22} /></span>
             <span>{label}</span>
           </button>

@@ -1,3 +1,4 @@
+import { useListState } from "./navigation";
 import { useState } from "react";
 import { dateShort, fmtPrice, satLabels, sats } from "./helpers";
 import { Icon } from "./Icon";
@@ -41,7 +42,7 @@ export function SummaryView({ items, themes, onOpenKind, onOpenItem }: {
   onOpenItem: (item: OwnedItem) => void;
 }) {
   const years = purchaseYears(items);
-  const [pickedYear, setPickedYear] = useState<number | null>(null);
+  const [pickedYear, setPickedYear] = useListState<number | null>("pickedYear", null);
   const year = pickedYear !== null && years.includes(pickedYear) ? pickedYear : years[years.length - 1];
   const current = year === undefined ? null : yearlySummary(items, themes, year);
 
@@ -51,7 +52,7 @@ export function SummaryView({ items, themes, onOpenKind, onOpenItem }: {
   const trendMax = Math.max(0, ...[...trend.counts.values()]);
 
   const rYears = releasedYears(items);
-  const [pickedReleasedYear, setPickedReleasedYear] = useState<number | null>(null);
+  const [pickedReleasedYear, setPickedReleasedYear] = useListState<number | null>("pickedReleasedYear", null);
   const rYear = pickedReleasedYear !== null && rYears.includes(pickedReleasedYear) ? pickedReleasedYear : rYears[rYears.length - 1];
   const released = rYear === undefined ? [] : releasedByReason(items, rYear);
   const releasedMax = Math.max(0, ...released.map((g) => g.items.length));

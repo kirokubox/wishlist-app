@@ -1526,3 +1526,6 @@ input[type="date"] { width: 100%; min-width: 0; box-sizing: border-box; }
 .yen-input { display: flex; align-items: center; gap: var(--kb-space-2); }
 .yen-input input { flex: 1; min-width: 0; text-align: right; }
 .yen-unit { color: var(--kb-text-2); font-size: var(--kb-fs-s); font-weight: 400; }
+
+/* 端末内の記録を閲覧・入力中に、引っ張り操作で再読み込みしない */
+html { overscroll-behavior-y: none; }
